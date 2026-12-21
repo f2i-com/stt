@@ -2,9 +2,20 @@
 //!
 //! Expects public evaluation datasets unpacked under `data/` (or `$STT_DATA`):
 //!   cargo run --release --example bench -- librispeech [n=200] [model=path.bin]
-//!   cargo run --release --example bench -- arctic [n=200]
-//!   cargo run --release --example bench -- commands [n=500]
-//!   cargo run --release --example bench -- fsdd [k=3]
+//!   cargo run --release --example bench -- librispeech n=200 peak=0.001 [pcm16]
+//!   cargo run --release --example bench -- librispeech stream skip=600 n=300 [noise=exercise_bike snr=10]
+//!     stream feeds each clip to the detector in 1024-sample packets, then flushes it.
+//!     noise mixes in a Speech Commands background with 1 s on either side of the clip.
+//!     peak scales each clip to an absolute peak (0.001 is -60 dBFS).
+//!     pcm16 rounds the scaled samples to signed 16-bit PCM before recognition.
+//!   cargo run --release --example bench -- arctic [n=200] [set=b]
+//!   cargo run --release --example bench -- commands [n=500] [hints] [silence] [other] [stream] [pad_ms=2000]
+//!     n limits isolated words across labels. Add silence to check all _silence_ clips too.
+//!     pad_ms adds that much digital silence before and after each clip.
+//!     other adds the first 100 test examples of each of the 25 remaining words.
+//!     validation instead runs the first 100 validation clips per word across all 35 words.
+//!     hints supplies the same ten command labels for all clips, including silence and other.
+//!   cargo run --release --example bench -- fsdd [k=3] [gated]
 //!   cargo run --release --example bench -- live [k=1] [stream]
 
 use std::collections::{BTreeMap, HashMap};
@@ -112,7 +123,15 @@ fn data_root() -> PathBuf {
 fn load_conformer(args: &Args) -> Arc<Conformer> {
     let path = args.str("model", "");
     if path.is_empty() {
-        stt::embedded_conformer().expect("embedded model unavailable")
+        #[cfg(feature = "embedded-model")]
+        {
+            stt::embedded_conformer().expect("embedded model unavailable")
+        }
+        #[cfg(not(feature = "embedded-model"))]
+        {
+            eprintln!("This benchmark needs model=path.bin when built without embedded-model");
+            std::process::exit(2);
+        }
     } else {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
         Arc::new(Conformer::from_bytes(&bytes).unwrap_or_else(|e| panic!("invalid {path}: {e}")))
@@ -126,16 +145,58 @@ fn read_mono_16k(path: &Path) -> Vec<f32> {
         audio.samples
     } else {
         let mut out = Vec::new();
-        Resampler::new(audio.sample_rate, SAMPLE_RATE).process(&audio.samples, &mut out);
+        let mut resampler = Resampler::new(audio.sample_rate, SAMPLE_RATE);
+        resampler.process(&audio.samples, &mut out);
+        resampler.finish(&mut out);
         out
     }
 }
 
-fn score_wer(model: &Conformer, name: &str, items: &[(String, PathBuf)], show: usize) {
+fn detect_speech(samples: &[f32]) -> Vec<stt::Utterance> {
+    let mut seg = Segmenter::for_dictation(SAMPLE_RATE, stt::dictation::dictation_segmenter());
+    let mut found = Vec::new();
+    for packet in samples.chunks(1024) {
+        seg.push(packet, &mut found);
+    }
+    seg.flush(&mut found);
+    found
+}
+
+fn transcribe_stream(samples: &[f32], transcribe: impl Fn(&[f32]) -> String) -> String {
+    detect_speech(samples).iter().map(|u| transcribe(&u.samples)).collect::<Vec<_>>().join(" ")
+}
+
+// Choose a repeatable section of the background recording for each clip.
+// Match RMS over the original clip, excluding the extra second at each end.
+fn mix_noise(samples: &[f32], noise: &[f32], snr_db: f32) -> Vec<f32> {
+    let pad = SAMPLE_RATE as usize;
+    let len = samples.len() + 2 * pad;
+    assert!(noise.len() >= len, "background recording too short");
+    let start = samples.len().wrapping_mul(53_359) % (noise.len() - len + 1);
+    let bed = &noise[start..start + len];
+    let power = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>();
+    let gain = (power(samples) / power(&bed[pad..pad + samples.len()]).max(1e-12)).sqrt()
+        * 10.0f32.powf(-snr_db / 20.0);
+    let mut audio: Vec<_> = bed.iter().map(|v| v * gain).collect();
+    for (v, s) in audio[pad..].iter_mut().zip(samples) {
+        *v += s;
+    }
+    for v in &mut audio {
+        *v = v.clamp(-1.0, 1.0);
+    }
+    audio
+}
+
+fn score_wer(
+    name: &str,
+    items: &[(String, PathBuf)],
+    show: usize,
+    transcribe: impl Fn(&mut [f32]) -> String + Sync,
+) {
     let started = Instant::now();
     let results = par_map(items, |(text, path)| {
-        let samples = read_mono_16k(path);
-        let heard = model.transcribe(&samples);
+        let mut samples = read_mono_16k(path);
+        let heard = transcribe(&mut samples);
         (tokenize(text), tokenize(&heard), samples.len())
     });
     let elapsed = started.elapsed().as_secs_f64();
@@ -166,14 +227,58 @@ fn bench_librispeech(args: &Args) {
     let items: Vec<(String, PathBuf)> = index
         .lines()
         .filter_map(|line| line.split_once('\t'))
+        .skip(args.num("skip", 0))
         .map(|(id, text)| (text.to_string(), root.join(format!("{id}.wav"))))
         .take(limit)
         .collect();
-    score_wer(&model, "LibriSpeech test-clean", &items, show);
+    let peak = args.0.get("peak").map(|value| {
+        let target: f32 = value.parse().expect("expected a numeric peak");
+        assert!(target > 0.0 && target <= 1.0, "expected 0 < peak <= 1");
+        println!("Scaling each clip to peak {target}");
+        target
+    });
+    let pcm16 = args.flag("pcm16");
+    let stream = args.flag("stream");
+    let snr = args.num("snr", 10.0f32);
+    let noise = args.0.get("noise").map(|name| {
+        println!("Mixing {name} at {snr} dB SNR");
+        read_mono_16k(&data_root().join("speech_commands_full/_background_noise_").join(format!("{name}.wav")))
+    });
+    if pcm16 {
+        println!("Rounding input to signed 16-bit PCM");
+    }
+    let name = if stream { "LibriSpeech test-clean (streamed)" } else { "LibriSpeech test-clean" };
+    score_wer(name, &items, show, |samples| {
+        let mut mixed = noise.as_ref().map(|bed| mix_noise(samples, bed, snr));
+        let samples = mixed.as_deref_mut().unwrap_or(samples);
+        if let Some(target) = peak {
+            let max = samples.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+            if max > 0.0 {
+                for sample in samples.iter_mut() {
+                    *sample = *sample * target / max;
+                }
+            }
+        }
+        if pcm16 {
+            for sample in samples.iter_mut() {
+                *sample = (*sample * 32768.0).round().clamp(-32768.0, 32767.0) / 32768.0;
+            }
+        }
+        if stream {
+            transcribe_stream(samples, |s| model.transcribe(s))
+        } else {
+            model.transcribe(samples)
+        }
+    });
 }
 
 fn bench_arctic(args: &Args) {
     let model = load_conformer(args);
+    let prefix = match args.str("set", "b").as_str() {
+        "a" => "arctic_a",
+        "b" => "arctic_b",
+        _ => panic!("expected set=a or set=b"),
+    };
     let limit: usize = args.num("n", 200);
     let show: usize = args.num("show", 0);
     for speaker in args.str("speakers", "bdl,slt,clb,rms,jmk,awb,ksp").split(',') {
@@ -186,7 +291,7 @@ fn bench_arctic(args: &Args) {
         let mut items = Vec::new();
         for line in index.lines() {
             let Some(id) = line.split_whitespace().nth(1) else { continue };
-            if !id.starts_with("arctic_b") {
+            if !id.starts_with(prefix) {
                 continue;
             }
             let (Some(q0), Some(q1)) = (line.find('"'), line.rfind('"')) else { continue };
@@ -201,7 +306,7 @@ fn bench_arctic(args: &Args) {
                 break;
             }
         }
-        score_wer(&model, &format!("CMU ARCTIC {speaker}"), &items, show);
+        score_wer(&format!("CMU ARCTIC {speaker}"), &items, show, |samples| model.transcribe(samples));
     }
 }
 
@@ -211,31 +316,115 @@ fn bench_speech_commands_dictation(args: &Args) {
     let show: usize = args.num("show", 0);
     let root = data_root().join("speech_commands");
     let words = ["yes", "no", "up", "down", "left", "right", "on", "off", "stop", "go"];
-    let mut items = Vec::new();
-    for word in words {
+    let hints = args.flag("hints").then(|| {
+        let mut labels = words.map(String::from);
+        labels.sort_unstable();
+        println!("Hints for all Speech Commands clips: {}", labels.join(", "));
+        labels
+    });
+    let stream = args.flag("stream");
+    let pad_ms = args.num("pad_ms", 0usize);
+    let pad = pad_ms * SAMPLE_RATE as usize / 1000;
+    if pad > 0 {
+        println!("Adding {pad_ms} ms of silence at each end");
+    }
+    let padded = |samples: &[f32]| {
+        let mut out = vec![0.0; samples.len() + 2 * pad];
+        out[pad..pad + samples.len()].copy_from_slice(samples);
+        out
+    };
+    let decode = |samples: &[f32]| match &hints {
+        Some(labels) => model.transcribe_with_hints(samples, labels).text,
+        None => model.transcribe(samples),
+    };
+    let transcribe = |samples: &mut [f32]| {
+        let audio = (pad > 0).then(|| padded(samples));
+        let samples = audio.as_deref().unwrap_or(samples);
+        if stream {
+            transcribe_stream(samples, decode)
+        } else {
+            decode(samples)
+        }
+    };
+    if stream {
+        println!("Streaming through the dictation detector");
+    }
+    let subset = |name: &str, exclude_commands: bool| {
+        let full = data_root().join("speech_commands_full");
+        let index = std::fs::read_to_string(full.join(name))
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", full.join(name).display()));
+        let mut counts = HashMap::new();
+        let mut clips = Vec::new();
+        for (word, file) in index.lines().filter_map(|line| line.split_once('/')) {
+            let count = counts.entry(word).or_insert(0);
+            if *count < 100 && !(exclude_commands && words.contains(&word)) {
+                clips.push((word.to_string(), full.join(word).join(file)));
+                *count += 1;
+            }
+        }
+        clips
+    };
+    if args.flag("validation") {
+        let clips = subset("validation_list.txt", false);
+        score_wer("Speech Commands (validation)", &clips, show, transcribe);
+        return;
+    }
+    let wav_files = |word: &str| {
         let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(word))
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", root.join(word).display()))
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.extension().is_some_and(|x| x == "wav"))
             .collect();
         files.sort();
-        for f in files {
-            items.push((word.to_string(), f));
+        files
+    };
+    // Take one clip per label each round so small subsets cover all ten words.
+    let mut groups = words.map(|word| (word, wav_files(word).into_iter()));
+    let mut items = Vec::new();
+    while items.len() < limit {
+        let before = items.len();
+        for (word, files) in &mut groups {
+            if let Some(path) = files.next() {
+                items.push((word.to_string(), path));
+            }
+        }
+        if items.len() == before {
+            break;
         }
     }
     items.truncate(limit);
-    score_wer(&model, "Speech Commands (isolated words)", &items, show);
+    score_wer("Speech Commands (isolated words)", &items, show, transcribe);
+
+    if args.flag("silence") {
+        let clips = wav_files("_silence_");
+        if stream {
+            let triggers = par_map(&clips, |path| !detect_speech(&padded(&read_mono_16k(path))).is_empty());
+            let count = triggers.iter().filter(|&&v| v).count();
+            println!("Speech Commands (silence): {count}/{} triggered the detector", clips.len());
+        }
+        let results = par_map(&clips, |path| !transcribe(&mut read_mono_16k(path)).trim().is_empty());
+        let nonempty = results.iter().filter(|&&heard| heard).count();
+        println!("Speech Commands (silence): {nonempty}/{} non-empty transcriptions", clips.len());
+    }
+
+    if args.flag("other") {
+        let other = subset("testing_list.txt", true);
+        score_wer("Speech Commands (other words)", &other, show, transcribe);
+    }
 }
 
 fn bench_fsdd(args: &Args) {
     let k: usize = args.num("k", 3);
+    let gated = args.flag("gated");
     let fsdd = data_root().join("fsdd").join("recordings");
     let names = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
     let speakers = ["george", "jackson", "lucas", "nicolas", "theo", "yweweler"];
     let results = par_map(&speakers, |speaker| {
         let mut set = CommandSet::new(8_000);
-        set.max_distance = f32::INFINITY;
-        set.max_ratio = f32::INFINITY;
+        if !gated {
+            set.max_distance = f32::INFINITY;
+            set.max_ratio = f32::INFINITY;
+        }
         for (d, name) in names.iter().enumerate() {
             for take in 0..k {
                 let p = fsdd.join(format!("{d}_{speaker}_{take}.wav"));
@@ -245,13 +434,25 @@ fn bench_fsdd(args: &Args) {
         }
         let mut right = 0usize;
         let mut total = 0usize;
-        for d in 0..10 {
+        for (d, name) in names.iter().enumerate() {
             for take in k..50 {
                 let p = fsdd.join(format!("{d}_{speaker}_{take}.wav"));
                 let audio = decode_wav(&std::fs::read(p).unwrap()).unwrap();
                 total += 1;
-                if let Some(m) = set.recognize(&audio.samples) {
-                    if set.labels()[m.label] == names[d] {
+                let mut found = Vec::new();
+                let samples = if gated {
+                    let mut seg = Segmenter::new(8_000, SegmenterConfig::default());
+                    seg.push(&[0.0; 8000], &mut found);
+                    seg.push(&audio.samples, &mut found);
+                    seg.push(&[0.0; 8000], &mut found);
+                    seg.flush(&mut found);
+                    let Some(utterance) = found.first() else { continue };
+                    &utterance.samples
+                } else {
+                    &audio.samples
+                };
+                if let Some(m) = set.recognize(samples) {
+                    if (!gated || m.accepted) && set.labels()[m.label] == *name {
                         right += 1;
                     }
                 }
@@ -262,8 +463,9 @@ fn bench_fsdd(args: &Args) {
     let right: usize = results.iter().map(|r| r.0).sum();
     let total: usize = results.iter().map(|r| r.1).sum();
     println!(
-        "FSDD taught digits ({} speakers, {k} examples/digit): {:.2}% correct ({right}/{total})",
+        "FSDD taught digits ({} speakers, {k} examples/digit{}): {:.2}% correct ({right}/{total})",
         speakers.len(),
+        if gated { ", gated, default acceptance" } else { "" },
         pct(right, total)
     );
 }

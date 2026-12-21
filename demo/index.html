@@ -67,6 +67,32 @@
         <div id="wordChips" class="word-chips"></div>
       </section>
 
+      <section class="panel voice-panel" aria-labelledby="voiceTitle">
+        <div class="panel-head">
+          <h2 class="panel-title" id="voiceTitle">Voice filter</h2>
+          <span class="badge" id="voiceBadge">Off</span>
+        </div>
+        <label class="voice-option">
+          <input type="checkbox" id="autoSpeaker" aria-describedby="autoSpeakerHelp" disabled>
+          Follow the main speaker automatically
+        </label>
+        <p class="voice-note" id="autoSpeakerHelp">No sample needed for files or live dictation. The filter follows a voice it often hears speaking alone. It may choose the wrong person and lets all voices through when unsure. Turning this on clears any enrolled voice and its command filter.</p>
+        <p class="voice-manual">To choose a specific speaker, use a clean sample of their voice.</p>
+        <div class="row">
+          <button type="button" id="recordVoiceBtn" disabled>Record my voice · 8 s</button>
+          <button type="button" id="chooseVoiceBtn" disabled>Choose WAV</button>
+          <input type="file" id="voiceFileInput" accept=".wav,audio/wav,audio/x-wav" hidden>
+          <button type="button" id="clearVoiceBtn" class="sm" disabled>Clear voice</button>
+        </div>
+        <label class="voice-option">
+          <input type="checkbox" id="overlapOnly" aria-describedby="overlapHelp" disabled>
+          Filter dictation only when voices overlap
+        </label>
+        <p class="voice-note" id="overlapHelp">With this on, anyone speaking alone can be transcribed. Taught commands still use your voice profile.</p>
+        <p id="voiceStatus" role="status"></p>
+        <p class="voice-note">Audio stays on this device. Reloading clears the profile. Other voices can still get through. This filter cannot verify identity.</p>
+      </section>
+
       <section class="panel">
         <div class="panel-head">
           <h2 class="panel-title">Embed Single-File <code>stt.wasm</code> Anywhere</h2>

@@ -64,9 +64,12 @@ pub struct SttConfig {
     pub soft_max_ms: f32,
     /// Brief pause duration used once `soft_max_ms` is reached, in milliseconds.
     pub soft_hang_ms: f32,
-    /// Level above tracked background floor that triggers speech onset, in dB.
+    /// Level above the floor that triggers onset, in dB. In dictation and both
+    /// modes, varying voiced sounds can start up to 7 dB lower, above release_db.
     pub onset_db: f32,
-    /// Level above tracked background floor below which speech counts as paused, in dB.
+    /// Pause threshold above the background in dB. In dictation and both modes,
+    /// varying voiced sounds can continue up to 4 dB lower, retaining at least
+    /// half this margin above the background.
     pub release_db: f32,
     /// Level below utterance peak that also counts as paused, in dB.
     pub drop_db: f32,
@@ -85,42 +88,33 @@ impl Default for SttConfig {
 }
 
 impl SttConfig {
-    pub fn for_mode(mode: Mode) -> Self {
+    fn detection_defaults(mode: Mode) -> SegmenterConfig {
         match mode {
-            Mode::Commands => SttConfig {
-                sample_rate: 16_000,
-                mode,
-                hang_ms: 350.0,
-                pre_roll_ms: 250.0,
-                max_ms: 5_000.0,
-                soft_max_ms: 5_000.0,
-                soft_hang_ms: 150.0,
-                onset_db: 15.0,
-                release_db: 8.0,
-                drop_db: 35.0,
-                min_level_db: -60.0,
-                max_distance: 4.6,
-                max_ratio: 0.92,
-            },
-            Mode::Dictation | Mode::Both => SttConfig {
-                sample_rate: 16_000,
-                mode,
-                hang_ms: 600.0,
-                pre_roll_ms: 300.0,
-                max_ms: 20_000.0,
-                soft_max_ms: 8_000.0,
-                soft_hang_ms: 150.0,
-                onset_db: 15.0,
-                release_db: 8.0,
-                drop_db: 35.0,
-                min_level_db: -60.0,
-                max_distance: 4.6,
-                max_ratio: 0.92,
-            },
+            Mode::Commands => SegmenterConfig::default(),
+            Mode::Dictation | Mode::Both => crate::dictation::dictation_segmenter(),
         }
     }
 
-    /// Switches mode and updates timing defaults unless already customized.
+    pub fn for_mode(mode: Mode) -> Self {
+        let cfg = Self::detection_defaults(mode);
+        SttConfig {
+            sample_rate: 16_000,
+            mode,
+            hang_ms: cfg.hang_ms,
+            pre_roll_ms: cfg.pre_roll_ms,
+            max_ms: cfg.max_ms,
+            soft_max_ms: cfg.soft_max_ms,
+            soft_hang_ms: cfg.soft_hang_ms,
+            onset_db: cfg.onset_db,
+            release_db: cfg.release_db,
+            drop_db: cfg.drop_db,
+            min_level_db: cfg.min_level_db,
+            max_distance: 4.6,
+            max_ratio: 0.92,
+        }
+    }
+
+    /// Switches mode and updates detection defaults unless already customized.
     pub fn set_mode(&mut self, mode: Mode) {
         if self.mode == mode {
             return;
@@ -138,6 +132,9 @@ impl SttConfig {
         }
         if (self.soft_max_ms - prev_defaults.soft_max_ms).abs() < 1e-4 {
             self.soft_max_ms = next_defaults.soft_max_ms;
+        }
+        if (self.min_level_db - prev_defaults.min_level_db).abs() < 1e-4 {
+            self.min_level_db = next_defaults.min_level_db;
         }
         self.mode = mode;
     }
@@ -159,7 +156,12 @@ impl SttConfig {
         self.onset_db = clamp_f32(self.onset_db, 15.0, 2.0, 60.0);
         self.release_db = clamp_f32(self.release_db, 8.0, 0.5, self.onset_db);
         self.drop_db = clamp_f32(self.drop_db, 35.0, 3.0, 80.0);
-        self.min_level_db = clamp_f32(self.min_level_db, -60.0, -100.0, -5.0);
+        self.min_level_db = clamp_f32(
+            self.min_level_db,
+            Self::detection_defaults(self.mode).min_level_db,
+            -100.0,
+            -5.0,
+        );
         if !self.max_distance.is_finite() {
             self.max_distance = if self.max_distance.is_sign_positive() {
                 1.0e9
@@ -191,7 +193,7 @@ impl SttConfig {
             max_ms: self.max_ms,
             soft_max_ms: self.soft_max_ms,
             soft_hang_ms: self.soft_hang_ms,
-            ..SegmenterConfig::default()
+            ..Self::detection_defaults(self.mode)
         }
     }
 }

@@ -53,10 +53,13 @@ pub fn decode_wav(bytes: &[u8]) -> Result<WavAudio, String> {
         } else if id == b"data" {
             let (tag, channels, rate, bits) = fmt.ok_or("WAV data chunk precedes fmt chunk")?;
             let channels = channels.max(1) as usize;
-            let bytes_per = (bits / 8) as usize;
-            if bytes_per == 0 || rate == 0 {
+            if bits < 8 || rate == 0 {
                 return Err("unsupported WAV sample rate or bit depth".into());
             }
+            // Samples are stored in whole bytes, left-justified: 12-bit audio sits in a 16-bit
+            // container and 20-bit audio in a 24-bit one, so the container decides how to read it.
+            let bytes_per = (bits as usize).div_ceil(8);
+            let container_bits = bytes_per * 8;
             let frame_bytes = bytes_per * channels;
             let frames = body.len() / frame_bytes;
             let mut samples = Vec::with_capacity(frames);
@@ -65,7 +68,7 @@ pub fn decode_wav(bytes: &[u8]) -> Result<WavAudio, String> {
                 for c in 0..channels {
                     let o = f * frame_bytes + c * bytes_per;
                     let s = &body[o..o + bytes_per];
-                    let v = match (tag, bits) {
+                    let v = match (tag, container_bits) {
                         (1, 8) => (s[0] as f32 - 128.0) / 128.0,
                         (1, 16) => i16::from_le_bytes([s[0], s[1]]) as f32 / 32768.0,
                         (1, 24) => {
@@ -137,5 +140,12 @@ mod tests {
             assert!((a - b).abs() < 1e-3, "{a} vs {b}");
         }
         assert!(decode_wav(b"not a wav").is_err());
+
+        // 12-bit audio is stored left-justified in 16-bit containers.
+        let mut twelve = encode_wav(&[0.5, -0.25], 16_000);
+        twelve[34] = 12; // bits per sample
+        let decoded = decode_wav(&twelve).unwrap();
+        assert_eq!(decoded.samples.len(), 2);
+        assert!((decoded.samples[0] - 0.5).abs() < 1e-3 && (decoded.samples[1] + 0.25).abs() < 1e-3);
     }
 }

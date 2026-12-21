@@ -166,7 +166,7 @@ body {
 
 @media (max-width: 920px) {
   .studio-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -203,6 +203,56 @@ body {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: -0.01em;
+}
+
+.voice-panel .panel-head {
+  margin-bottom: 6px;
+}
+
+.voice-panel p {
+  margin: 0 0 12px;
+  font-size: 13.5px;
+  color: var(--ink-soft);
+}
+
+.voice-panel #voiceStatus {
+  margin: 9px 0 0;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+
+.voice-panel #voiceStatus:empty {
+  display: none;
+}
+
+.voice-panel .voice-note {
+  margin: 9px 0 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.voice-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.voice-option input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.voice-panel .voice-option + .voice-note {
+  margin: 2px 0 0 21px;
+}
+
+.voice-panel .voice-manual {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 
 button,
@@ -259,6 +309,7 @@ button:disabled {
 
 .seg {
   display: inline-flex;
+  flex-wrap: wrap;
   background: var(--bg-subtle);
   padding: 3px;
   border-radius: var(--radius-sm);
@@ -460,7 +511,7 @@ input[type="text"] {
 
 .ctrl-row {
   display: grid;
-  grid-template-columns: 128px 1fr 58px;
+  grid-template-columns: minmax(70px, 128px) minmax(70px, 1fr) 58px;
   align-items: center;
   gap: 10px;
   font-size: 13px;
@@ -469,6 +520,18 @@ input[type="text"] {
 .ctrl-row label {
   color: var(--ink-soft);
   font-weight: 550;
+}
+
+.ctrl-row input[type="range"] {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .app-shell { padding: 14px 12px 32px; }
+  .panel { padding: 14px; }
+  .seg button { flex: 1 1 80px; justify-content: center; }
+  .meter-legend { flex-wrap: wrap; }
 }
 
 .ctrl-val {

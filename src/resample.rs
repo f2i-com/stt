@@ -7,20 +7,23 @@ const OVERSAMPLE: usize = 256;
 const CROSSINGS: f64 = 14.0;
 
 pub struct Resampler {
-    /// Input samples advanced per output sample.
-    step: f64,
+    /// The next output position is pos / out_rate input samples into buf.
+    /// Keep the phase exact across packet boundaries, even at 44.1 kHz.
+    pos: u64,
+    in_rate: u64,
+    out_rate: u64,
     /// Kernel half-width in input samples.
     half: usize,
     /// One side of the symmetric kernel, sampled `OVERSAMPLE` times per input sample.
     table: Vec<f32>,
     buf: Vec<f32>,
-    /// Position of the next output sample, as an index into `buf`.
-    pos: f64,
     passthrough: bool,
 }
 
 impl Resampler {
+    /// Both sample rates must be positive.
     pub fn new(in_rate: u32, out_rate: u32) -> Resampler {
+        assert!(in_rate > 0 && out_rate > 0, "sample rates must be positive");
         let passthrough = in_rate == out_rate;
         // Cut-off as a fraction of the input rate, just below the lower Nyquist frequency.
         let cutoff = 0.5 * (out_rate as f64 / in_rate as f64).min(1.0) * 0.92;
@@ -42,11 +45,12 @@ impl Resampler {
         }
         table.push(0.0);
         Resampler {
-            step: in_rate as f64 / out_rate as f64,
+            in_rate: u64::from(in_rate),
+            out_rate: u64::from(out_rate),
             half,
             table,
             buf: vec![0.0; half],
-            pos: half as f64,
+            pos: half as u64 * u64::from(out_rate),
             passthrough,
         }
     }
@@ -60,11 +64,11 @@ impl Resampler {
         self.buf.extend_from_slice(input);
         let half = self.half as isize;
         loop {
-            let centre = self.pos.floor() as isize;
+            let centre = (self.pos / self.out_rate) as isize;
             if centre + half >= self.buf.len() as isize {
                 break;
             }
-            let frac = self.pos - centre as f64;
+            let frac = (self.pos % self.out_rate) as f64 / self.out_rate as f64;
             let mut acc = 0.0f32;
             for k in (centre - half + 1)..=(centre + half) {
                 // Distance from the output position to input sample k.
@@ -75,23 +79,26 @@ impl Resampler {
                 acc += self.buf[k as usize] * h;
             }
             out.push(acc);
-            self.pos += self.step;
+            self.pos += self.in_rate;
         }
         // Drop input that no future output can reach.
-        let keep_from = (self.pos.floor() as isize - half + 1).max(0) as usize;
+        let keep_from = (self.pos / self.out_rate) as usize + 1 - self.half;
         if keep_from > 0 {
             self.buf.drain(..keep_from);
-            self.pos -= keep_from as f64;
+            self.pos -= keep_from as u64 * self.out_rate;
         }
     }
 
-    /// Flushes the filter tail at the end of a finite one-shot clip.
+    /// Flushes the filter tail and resets the filter for the next clip.
     pub fn finish(&mut self, out: &mut Vec<f32>) {
         if self.passthrough {
             return;
         }
         let pad = vec![0.0f32; self.half];
         self.process(&pad, out);
+        self.buf.clear();
+        self.buf.resize(self.half, 0.0);
+        self.pos = self.half as u64 * self.out_rate;
     }
 }
 
@@ -125,7 +132,8 @@ mod tests {
             // length follows the rate ratio, minus the kernel's latency
             assert!((y.len() as i64 - 16_000).abs() < 80, "{rate}: {}", y.len());
             let body = &y[2000..12_000];
-            assert!((rms(body) - 0.7071).abs() < 0.01, "{rate}: {}", rms(body));
+            // a full-scale sine has an RMS of 1/sqrt(2)
+            assert!((rms(body) - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.01, "{rate}: {}", rms(body));
             // the tone is still a 1 kHz tone: compare with a reference at the new rate
             let reference = tone(16_000, 1000.0, 1.0);
             let best = (0..32)
@@ -138,6 +146,41 @@ mod tests {
         // 12 kHz cannot exist at 16 kHz; it must not fold back into the speech band
         let y = convert(48_000, &tone(48_000, 12_000.0, 1.0), 4096);
         assert!(rms(&y[2000..12_000]) < 0.003, "{}", rms(&y[2000..12_000]));
+    }
+
+    #[test]
+    fn finishes_each_clip_once() {
+        let samples = tone(48_000, 1_000.0, 0.25);
+        let mut resampler = Resampler::new(48_000, 16_000);
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            resampler.process(&samples, &mut out);
+            resampler.finish(&mut out);
+            resampler.finish(&mut out);
+        }
+        assert_eq!(out.len(), 8000);
+        assert_eq!(out[..4000], out[4000..]);
+    }
+
+    #[test]
+    fn fractional_rates_finish_at_the_same_sample_for_every_packet_size() {
+        for rate in [44_100, 22_050, 11_025] {
+            let x = tone(rate, 900.0, 1.0);
+            let render = |chunk| {
+                let mut r = Resampler::new(rate, 16_000);
+                let mut out = Vec::new();
+                for part in x.chunks(chunk) {
+                    r.process(part, &mut out);
+                }
+                r.finish(&mut out);
+                out
+            };
+            let full = render(x.len());
+            assert_eq!(full.len(), 16_000, "rate {rate}");
+            for chunk in [128, 1024] {
+                assert!(render(chunk) == full, "rate {rate}, packet {chunk}");
+            }
+        }
     }
 
     #[test]

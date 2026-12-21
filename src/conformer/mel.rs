@@ -49,10 +49,13 @@ impl MelFrontEnd {
         if frames == 0 {
             return (Vec::new(), 0);
         }
+        // Every band is normalised over the whole clip, so one NaN or infinite sample would
+        // turn all of the features into NaN; such a sample is read as silence instead.
+        let sample = |i: usize| if samples[i].is_finite() { samples[i] } else { 0.0 };
         let mut emphasised = Vec::with_capacity(n);
-        emphasised.push(samples[0]);
+        emphasised.push(sample(0));
         for i in 1..n {
-            emphasised.push(samples[i] - PREEMPHASIS * samples[i - 1]);
+            emphasised.push(sample(i) - PREEMPHASIS * sample(i - 1));
         }
         // Frames are centred on multiples of the hop; the ends are mirrored.
         let at = |i: isize| -> f32 {

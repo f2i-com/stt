@@ -2,7 +2,7 @@
 // speech model, DTW command matcher, and JS `STT` SDK embedded directly inside `stt.wasm`)
 // plus the optional ES module loader `pkg/stt.js` and TypeScript declarations `pkg/stt.d.ts`.
 //
-//   node tools/build_wasm.mjs
+//   node tools/build_wasm.mjs [--small]
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,17 +10,22 @@ import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const targetDir = path.resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const pkgDir = path.join(root, "pkg");
+const small = process.argv.includes("--small");
+const moduleFile = small ? "stt-small.wasm" : "stt.wasm";
 fs.mkdirSync(pkgDir, { recursive: true });
 
 console.log("[stt] Compiling Rust -> wasm32-unknown-unknown (release, +simd128)...");
-execFileSync("cargo", ["build", "--target", "wasm32-unknown-unknown", "--release", "--lib"], {
-  cwd: root,
-  stdio: "inherit",
-});
+const build = ["build", "--target-dir", targetDir, "--target", "wasm32-unknown-unknown", "--release", "--lib"];
+if (small) build.push("--features", "small-model");
+execFileSync("cargo", build, { cwd: root, stdio: "inherit" });
 
-const rawWasmPath = path.join(root, "target", "wasm32-unknown-unknown", "release", "stt.wasm");
-const outWasmPath = path.join(pkgDir, "stt.wasm");
+const rawWasmPath = path.join(targetDir, "wasm32-unknown-unknown", "release", "stt.wasm");
+const outWasmPath = path.join(pkgDir, moduleFile);
+const brotliPath = outWasmPath + ".br";
+// Never serve the previous build's compressed module while replacing the wasm.
+fs.rmSync(brotliPath, { force: true });
 fs.copyFileSync(rawWasmPath, outWasmPath);
 
 // Run wasm-opt if installed on PATH for fast SIMD execution & compact code size
@@ -35,9 +40,10 @@ const runWasmOpt = (args) =>
 
 const optProbe = runWasmOpt(["--version"]);
 if (optProbe.status === 0) {
-  console.log("[stt] Optimizing pkg/stt.wasm with wasm-opt -O3 --enable-simd...");
+  const level = small ? "-Os" : "-O3";
+  console.log(`[stt] Optimizing pkg/${moduleFile} with wasm-opt ${level} --enable-simd...`);
   const optRes = runWasmOpt([
-    "-O3",
+    level,
     "--enable-simd",
     "--enable-bulk-memory",
     "--enable-bulk-memory-opt",
@@ -54,8 +60,22 @@ if (optProbe.status === 0) {
   }
 }
 
+// Rust's size setting also works on systems without a compatible wasm-opt.
+if (small && fs.statSync(outWasmPath).size >= 10 * 1024 * 1024) {
+  console.log("[stt] Rebuilding with Rust size optimizations to fit below 10 MiB...");
+  execFileSync("cargo", build, {
+    cwd: root,
+    stdio: "inherit",
+    env: { ...process.env, CARGO_PROFILE_RELEASE_OPT_LEVEL: "s" },
+  });
+  fs.copyFileSync(rawWasmPath, outWasmPath);
+}
+
 // Verify zero external imports & embedded JS glue inside stt.wasm!
 const wasmBytes = fs.readFileSync(outWasmPath);
+if (small && wasmBytes.length >= 10 * 1024 * 1024) {
+  throw new Error(`Small speech module exceeds size budget (${wasmBytes.length} bytes)`);
+}
 const wasmMod = new WebAssembly.Module(wasmBytes);
 const imports = WebAssembly.Module.imports(wasmMod);
 if (imports.length !== 0) {
@@ -67,6 +87,25 @@ const inst = new WebAssembly.Instance(wasmMod, {});
 const glueLen = inst.exports.stt_glue_len();
 if (glueLen < 500) {
   throw new Error(`Embedded JS glue inside stt.wasm looks truncated (${glueLen} bytes)`);
+}
+
+// Compress the exact module that passed validation, including any wasm-opt changes.
+console.log(`[stt] Compressing pkg/${moduleFile}.br with Brotli quality 11...`);
+const brotli = zlib.brotliCompressSync(wasmBytes, {
+  // Small blocks adapt to changes between compressed tensors and code. A 1 MiB
+  // history window keeps decoder memory low on mobile devices.
+  params: {
+    [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
+    [zlib.constants.BROTLI_PARAM_LGBLOCK]: 16,
+    [zlib.constants.BROTLI_PARAM_LGWIN]: 20,
+  },
+});
+const tempBrotli = `${brotliPath}.${process.pid}.tmp`;
+try {
+  fs.writeFileSync(tempBrotli, brotli);
+  fs.renameSync(tempBrotli, brotliPath);
+} finally {
+  fs.rmSync(tempBrotli, { force: true });
 }
 
 // Extract `bindSTT` source from `src/glue.js` (stripping the trailing `Function(...)` return)
@@ -156,6 +195,15 @@ export class STT {
 
   warmup() { return this.#inner.warmup(); }
   configure(options) { return this.#inner.configure(options); }
+  setWordHints(words) { return this.#inner.setWordHints(words); }
+  setAutoSpeaker(enabled) { return this.#inner.setAutoSpeaker(enabled); }
+  get autoSpeaker() { return this.#inner.autoSpeaker; }
+  enrollSpeaker(input, sampleRate) { return this.#inner.enrollSpeaker(input, sampleRate); }
+  setOverlapOnly(enabled) { return this.#inner.setOverlapOnly(enabled); }
+  clearSpeaker() { return this.#inner.clearSpeaker(); }
+  get hasSpeaker() { return this.#inner.hasSpeaker; }
+  exportSpeaker() { return this.#inner.exportSpeaker(); }
+  importSpeaker(bytes) { return this.#inner.importSpeaker(bytes); }
   reset() { return this.#inner.reset(); }
   get settings() { return this.#inner.settings; }
   get sampleRate() { return this.#inner.sampleRate; }
@@ -282,13 +330,13 @@ export interface SttOptions {
   softMaxMs?: number;
   /** Brief pause duration in ms once \`softMaxMs\` is reached (default 150). */
   softHangMs?: number;
-  /** dB above tracked room floor required to start speech detection (default 15). */
+  /** Onset above the room floor in dB (default 15). In dictation/both, varying voiced sounds can start up to 7 dB lower, above releaseDb. */
   onsetDb?: number;
   /** dB above tracked room floor below which speech counts as paused (default 8). */
   releaseDb?: number;
   /** dB drop below phrase peak that also counts as paused (default 35). */
   dropDb?: number;
-  /** Minimum block level in dBFS to ever count as speech (default -60). */
+  /** Minimum block level in dBFS for onset (default -78 in dictation/both, -60 in commands). */
   minLevelDb?: number;
   /** Maximum DTW distance accepted for taught voice commands (default 4.6; lower is stricter). */
   maxDistance?: number;
@@ -389,6 +437,17 @@ export interface ListenSession {
   pause(): void;
   resume(): void;
   configure(options: Omit<SttOptions, "model"> | SttMode | number): Promise<SttSettings>;
+  /** Update word hints on the STT instance and its active microphone worker. */
+  setWordHints(words: string[]): Promise<void>;
+  /** Finish the current phrase and switch automatic speaker selection on or off.
+   * Enabling this removes the enrolled profile from the engine and worker. */
+  setAutoSpeaker(enabled: boolean): Promise<void>;
+  /** Finish the current phrase before switching the engine and microphone worker to this speaker. */
+  enrollSpeaker(input: AudioInput, sampleRate?: number): Promise<void>;
+  /** Finish the current phrase and update overlap filtering on this enrolled profile and the microphone worker. */
+  setOverlapOnly(enabled: boolean): Promise<void>;
+  /** Finish the current phrase and remove speaker filtering on the engine and microphone worker. */
+  clearSpeaker(): Promise<void>;
   teachNext(label: string): Promise<void>;
   cancelTeach(): Promise<void>;
   removeCommand(label: string): Promise<void>;
@@ -413,6 +472,28 @@ export class STT {
 
   warmup(): void;
   configure(options: Omit<SttOptions, "model"> | SttMode | number): SttSettings;
+  /** Replace up to 128 single-word dictation hints. Pass [] to clear them. */
+  setWordHints(words: string[]): void;
+  /** Follow a recurring solo voice in dictation without enrollment. Off by default.
+   * Enabling this removes any manual profile. Each file is analyzed separately.
+   * Use the session method during live capture. */
+  setAutoSpeaker(enabled: boolean): void;
+  /** Whether automatic selection is enabled, even while waiting for a clear speaker. */
+  readonly autoSpeaker: boolean;
+  /** Enroll a voice and disable automatic selection. Use the session method during live capture. */
+  enrollSpeaker(input: AudioInput, sampleRate?: number): void;
+  /** When enabled, filter dictation only during likely overlap. Any solo voice can pass.
+   * Taught commands still use the enrolled voice. New enrollments default to false.
+   * The setting travels with the profile. Use the session method during live capture. */
+  setOverlapOnly(enabled: boolean): void;
+  /** Disable automatic selection and remove any enrolled profile. */
+  clearSpeaker(): void;
+  /** Whether a manual profile is enrolled. Automatic selection leaves this false. */
+  readonly hasSpeaker: boolean;
+  /** Opaque profile bytes, empty when no speaker is enrolled. Treat this copy as private. */
+  exportSpeaker(): Uint8Array;
+  /** Restore a manual profile from a previous nonempty export and disable automatic selection. */
+  importSpeaker(bytes: Uint8Array | ArrayBuffer): void;
   reset(): void;
   readonly settings: SttSettings;
   sampleRate: number;
@@ -519,7 +600,7 @@ fs.writeFileSync(
   JSON.stringify(
     {
       name: "stt",
-      version: "1.0.0",
+      version: JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version,
       type: "module",
       description:
         "STT (stt.computer): self-contained speech recognition & taught voice commands in WebAssembly.",
@@ -527,7 +608,7 @@ fs.writeFileSync(
       repository: { type: "git", url: "https://github.com/f2i-com/stt.git" },
       main: "stt.js",
       types: "stt.d.ts",
-      files: ["stt.wasm", "stt.js", "stt.d.ts"],
+      files: ["stt.wasm", "stt.wasm.br", "stt-small.wasm", "stt-small.wasm.br", "stt.js", "stt.d.ts"],
     },
     null,
     2
@@ -535,6 +616,7 @@ fs.writeFileSync(
 );
 
 const gzSize = zlib.gzipSync(wasmBytes).length;
+const mib = (bytes) => (bytes / (1024 * 1024)).toFixed(2);
 console.log(
-  `[stt] Built self-contained pkg/stt.wasm (${(wasmBytes.length / (1024 * 1024)).toFixed(2)} MB raw, ${(gzSize / (1024 * 1024)).toFixed(2)} MB gzipped, 0 external imports, ${glueLen} bytes internal JS glue) + pkg/stt.js + pkg/stt.d.ts`
+  `[stt] Built self-contained pkg/${moduleFile} (${mib(wasmBytes.length)} MiB raw, ${mib(gzSize)} MiB gzip, ${mib(brotli.length)} MiB Brotli, 0 external imports, ${glueLen} bytes internal JS glue) + pkg/${moduleFile}.br + pkg/stt.js + pkg/stt.d.ts`
 );

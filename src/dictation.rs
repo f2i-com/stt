@@ -32,6 +32,10 @@ pub struct Dictation {
 /// at the next brief pause once it is 8 s long, and never runs past 20 s.
 pub fn dictation_segmenter() -> SegmenterConfig {
     SegmenterConfig {
+        // Let quiet recordings reach the model's gain adjustment. Keep the
+        // gate below quiet room tone so the detector can still estimate it.
+        min_level_db: -78.0,
+        silence_db: -100.0,
         hang_ms: 600.0,
         pre_roll_ms: 300.0,
         max_ms: 20_000.0,
@@ -48,7 +52,7 @@ impl Dictation {
         Dictation {
             model,
             resampler: Resampler::new(sample_rate, SAMPLE_RATE),
-            segmenter: Segmenter::new(SAMPLE_RATE, dictation_segmenter()),
+            segmenter: Segmenter::for_dictation(SAMPLE_RATE, dictation_segmenter()),
             input_rate: sample_rate,
             scratch: Vec::new(),
         }
@@ -115,6 +119,9 @@ impl Dictation {
     /// Ends the stream: a phrase still in progress is transcribed as it stands.
     pub fn flush(&mut self) -> Vec<Phrase> {
         let mut found = Vec::new();
+        self.scratch.clear();
+        self.resampler.finish(&mut self.scratch);
+        self.segmenter.push(&self.scratch, &mut found);
         self.segmenter.flush(&mut found);
         self.transcribe_all(&found)
     }

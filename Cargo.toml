@@ -1,6 +1,6 @@
 [package]
 name = "stt"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 homepage = "https://stt.computer"
 repository = "https://github.com/f2i-com/stt"
@@ -12,10 +12,20 @@ categories = ["multimedia::audio", "wasm"]
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["embedded-model"]
-# Embeds the 13.7 MB int8 Conformer-CTC speech model directly inside the crate / `stt.wasm`
+default = ["embedded-model", "enhanced-decoding", "context-model", "noise-suppression", "speaker-separation"]
+# Include the small target-speaker mask for manual and automatic speaker selection.
+speaker-separation = []
+# Check ambiguous spellings against the English word index and retry uncertain isolated words.
+enhanced-decoding = []
+# Rescore close acoustic alternatives with a compact English trigram model.
+context-model = ["enhanced-decoding"]
+# Reduce steady background noise only when the recording has a high noise floor.
+noise-suppression = ["enhanced-decoding"]
+# Embeds the mixed-precision Conformer-CTC speech model directly inside the crate / `stt.wasm`
 # so `STT` works out of the box as a single self-contained `.wasm` file with zero external downloads.
 embedded-model = []
+# Select a smaller set of embedded weights. Does not change custom model loading.
+small-model = ["embedded-model"]
 
 [profile.release]
 opt-level = 3

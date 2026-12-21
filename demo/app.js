@@ -11,6 +11,14 @@ const els = {
   modeCommandsBtn: $("modeCommandsBtn"),
   micBtn: $("micBtn"),
   sampleBtn: $("sampleBtn"),
+  voiceBadge: $("voiceBadge"),
+  voiceStatus: $("voiceStatus"),
+  autoSpeaker: $("autoSpeaker"),
+  recordVoiceBtn: $("recordVoiceBtn"),
+  chooseVoiceBtn: $("chooseVoiceBtn"),
+  voiceFileInput: $("voiceFileInput"),
+  clearVoiceBtn: $("clearVoiceBtn"),
+  overlapOnly: $("overlapOnly"),
   fileInput: $("fileInput"),
   copyBtn: $("copyBtn"),
   downloadTxtBtn: $("downloadTxtBtn"),
@@ -49,6 +57,10 @@ let session = null;
 let activeMode = "dictation";
 let teachingLabel = null;
 let audioCtx = null;
+let preview = null;
+let voiceBusy = false;
+let overlapOnly = false;
+let cancelRecording = null;
 
 // Rolling history for the live level + floor visualizer
 const HISTORY = 120;
@@ -232,6 +244,146 @@ function updateStatus() {
   }
 }
 
+// ---- Personal voice filter ---------------------------------------------------------------
+// Keep enrollment separate from dictation and the saved command library.
+function updateVoiceControls() {
+  const locked = !stt || Boolean(session) || els.micBtn.disabled || voiceBusy;
+  const active = Boolean(stt?.hasSpeaker);
+  const automatic = Boolean(stt?.autoSpeaker);
+  const canRecord = navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext;
+  const manual = overlapOnly ? "Overlap only" : "Enrolled";
+  els.voiceBadge.textContent = automatic ? "Automatic" : active ? manual : "Off";
+  els.voiceBadge.classList.toggle("live", active || automatic);
+  els.autoSpeaker.disabled = locked;
+  els.autoSpeaker.checked = automatic;
+  els.recordVoiceBtn.disabled = !cancelRecording && (locked || !canRecord);
+  els.recordVoiceBtn.classList.toggle("danger", Boolean(cancelRecording));
+  els.recordVoiceBtn.textContent = cancelRecording ? "Cancel recording" : "Record my voice · 8 s";
+  els.chooseVoiceBtn.disabled = locked;
+  els.clearVoiceBtn.disabled = locked || !active;
+  els.overlapOnly.disabled = locked || !active;
+  els.overlapOnly.checked = overlapOnly;
+  if (session) els.voiceStatus.textContent = "Stop the microphone to change the voice filter.";
+  else if (!canRecord && !automatic && !els.voiceStatus.textContent) {
+    els.voiceStatus.textContent = "Recording is unavailable here. Choose a local WAV file instead.";
+  }
+}
+
+async function recordVoice() {
+  els.voiceStatus.textContent = "Waiting for microphone access…";
+  preview?.stop();
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  });
+  let timer, countdown;
+  try {
+    const recorder = new MediaRecorder(stream);
+    const parts = [];
+    return await new Promise((resolve, reject) => {
+      let cancelled = false;
+      const stop = () => { if (recorder.state !== "inactive") recorder.stop(); };
+      recorder.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+      recorder.onerror = (e) => reject(e.error || new Error("Recording failed"));
+      recorder.onstop = () => resolve(cancelled ? null : new Blob(parts, { type: recorder.mimeType }));
+      recorder.start();
+      cancelRecording = () => {
+        cancelled = true;
+        stop();
+        for (const track of stream.getTracks()) track.stop();
+      };
+      window.addEventListener("pagehide", cancelRecording, { once: true });
+      els.brandDot.classList.add("recording");
+      els.meterState.textContent = "VOICE SAMPLE";
+      els.statusText.textContent = "Recording a personal voice sample…";
+      updateVoiceControls();
+      const end = performance.now() + 8000;
+      const tick = () => {
+        const left = Math.max(0, Math.ceil((end - performance.now()) / 1000));
+        els.voiceStatus.textContent = `Speak naturally in a quiet room. ${left} s remaining.`;
+      };
+      tick();
+      countdown = setInterval(tick, 1000);
+      timer = setTimeout(stop, 8000);
+    });
+  } finally {
+    clearInterval(countdown);
+    clearTimeout(timer);
+    for (const track of stream.getTracks()) track.stop();
+    window.removeEventListener("pagehide", cancelRecording);
+    cancelRecording = null;
+    els.brandDot.classList.remove("recording");
+    els.meterState.textContent = "MIC IDLE";
+    updateVoiceControls();
+  }
+}
+
+async function enrollVoice(file) {
+  if (!stt || session || voiceBusy || els.micBtn.disabled) return;
+  voiceBusy = true;
+  els.micBtn.disabled = els.sampleBtn.disabled = els.teachBtn.disabled = els.fileInput.disabled = true;
+  updateVoiceControls();
+  try {
+    const sample = file || await recordVoice();
+    if (!sample) {
+      els.voiceStatus.textContent = "Recording cancelled. The filter is unchanged.";
+      return;
+    }
+    els.voiceStatus.textContent = "Preparing voice profile…";
+    const bytes = await sample.arrayBuffer();
+    // WAV goes directly to the SDK. Decode the browser's recorder format locally.
+    const audio = file ? bytes : await new OfflineAudioContext(1, 16000, 16000).decodeAudioData(bytes);
+    stt.enrollSpeaker(audio);
+    overlapOnly = false;
+    els.voiceStatus.textContent = "Filter on. Start the microphone or transcribe a file.";
+  } catch (err) {
+    els.voiceStatus.textContent = `Couldn't set up the voice filter. ${err.message}`;
+  } finally {
+    voiceBusy = false;
+    els.micBtn.disabled = els.sampleBtn.disabled = els.teachBtn.disabled = els.fileInput.disabled = false;
+    updateVoiceControls();
+    updateStatus();
+  }
+}
+
+els.autoSpeaker.onchange = () => {
+  if (els.autoSpeaker.disabled) return;
+  try {
+    stt.setAutoSpeaker(els.autoSpeaker.checked);
+    overlapOnly = false;
+    els.voiceStatus.textContent = stt.autoSpeaker
+      ? "Automatic selection is on for dictation. Start the microphone or choose a file."
+      : "Filter off. All speakers are included.";
+  } catch (err) {
+    els.voiceStatus.textContent = `Couldn't change automatic selection. ${err.message}`;
+  }
+  updateVoiceControls();
+};
+els.recordVoiceBtn.onclick = () => cancelRecording ? cancelRecording() : enrollVoice();
+els.chooseVoiceBtn.onclick = () => els.voiceFileInput.click();
+els.voiceFileInput.onchange = () => {
+  const file = els.voiceFileInput.files?.[0];
+  els.voiceFileInput.value = "";
+  if (file) enrollVoice(file);
+};
+els.clearVoiceBtn.onclick = () => {
+  if (!stt || session || voiceBusy || els.micBtn.disabled) return;
+  stt.clearSpeaker();
+  overlapOnly = false;
+  els.voiceStatus.textContent = "Profile cleared. All speakers are included.";
+  updateVoiceControls();
+};
+els.overlapOnly.onchange = () => {
+  if (els.overlapOnly.disabled) return;
+  try {
+    stt.setOverlapOnly(els.overlapOnly.checked);
+    overlapOnly = els.overlapOnly.checked;
+    els.voiceStatus.textContent = "";
+  } catch (err) {
+    els.voiceStatus.textContent = `Couldn't change the voice filter. ${err.message}`;
+  }
+  updateVoiceControls();
+};
+
 // ---- Mode & Controls ----------------------------------------------------------------------
 async function selectMode(mode) {
   activeMode = mode;
@@ -264,7 +416,9 @@ async function applySliders() {
 
 // ---- Live Microphone Session (`stt.listen()`) ---------------------------------------------
 async function startMic() {
+  if (voiceBusy || els.micBtn.disabled) return;
   els.micBtn.disabled = true;
+  updateVoiceControls();
   try {
     session = await stt.listen({
       mode: activeMode,
@@ -301,7 +455,7 @@ async function startMic() {
         log(`taught "${e.label}" (${e.count} total)`);
       },
       onIgnored: (e) => {
-        log(`ignored short noise (${Math.round(e.durationSeconds * 1000)} ms)`);
+        log(`ignored audio (${Math.round(e.durationSeconds * 1000)} ms)`);
       },
       onLevel: ({ levelDb, floorDb, speaking }) => {
         pushMeterSample(levelDb, floorDb, speaking);
@@ -325,6 +479,7 @@ async function startMic() {
     log(`mic error: ${err.message}`);
   } finally {
     els.micBtn.disabled = false;
+    updateVoiceControls();
   }
 }
 
@@ -340,6 +495,8 @@ async function stopMic() {
     els.micBtn.textContent = "● Start Microphone";
     els.micBtn.className = "primary";
     els.micBtn.disabled = false;
+    els.voiceStatus.textContent = "";
+    updateVoiceControls();
     pushMeterSample(-90, -85, false);
     updateStatus();
     log("microphone stopped");
@@ -348,7 +505,7 @@ async function stopMic() {
 
 async function armTeach(label) {
   const clean = label.trim().toLowerCase();
-  if (!clean || !stt) return;
+  if (!clean || !stt || voiceBusy || els.micBtn.disabled) return;
   teachingLabel = clean;
   updateStatus();
   if (!session) {
@@ -370,11 +527,22 @@ async function playPcmPreview(samples, sampleRate) {
     const src = audioCtx.createBufferSource();
     src.buffer = buf;
     src.connect(audioCtx.destination);
+    if (voiceBusy) return;
+    preview?.stop();
+    preview = src;
     src.start();
   } catch {}
 }
 
+function updateFileStatus(result) {
+  updateStatus();
+  if (!result.text && (stt.hasSpeaker || stt.autoSpeaker)) {
+    els.statusText.textContent = "No speech transcribed. Turn off the voice filter to try all speakers.";
+  }
+}
+
 els.sampleBtn.onclick = async () => {
+  if (voiceBusy) return;
   els.sampleBtn.disabled = true;
   try {
     els.statusText.textContent = "Transcribing sample clip (henry.wav)…";
@@ -388,16 +556,16 @@ els.sampleBtn.onclick = async () => {
     const tookMs = performance.now() - t0;
     appendTranscript(res.text, res.words, res.duration, tookMs);
     log(`sample clip (${res.duration.toFixed(2)}s) transcribed in ${Math.round(tookMs)}ms: "${res.text}"`);
-    updateStatus();
+    updateFileStatus(res);
   } catch (err) {
     log(`sample error: ${err.message}`);
   } finally {
-    els.sampleBtn.disabled = false;
+    els.sampleBtn.disabled = voiceBusy;
   }
 };
 
 async function handleAudioFile(file) {
-  if (!file || !stt) return;
+  if (!file || !stt || voiceBusy) return;
   els.statusText.textContent = `Transcribing ${file.name}…`;
   try {
     const t0 = performance.now();
@@ -405,6 +573,7 @@ async function handleAudioFile(file) {
     const tookMs = performance.now() - t0;
     appendTranscript(res.text, res.words, res.duration, tookMs);
     log(`file "${file.name}" (${res.duration.toFixed(2)}s) transcribed in ${Math.round(tookMs)}ms`);
+    updateFileStatus(res);
   } catch (err) {
     els.statusText.textContent = `Could not transcribe ${file.name}: ${err.message}`;
     log(`file error: ${err.message}`);
@@ -502,9 +671,12 @@ els.resetCfgBtn.onclick = async () => {
 // ---- Boot `stt.wasm` ----------------------------------------------------------------------
 drawMeter();
 (async () => {
+  const small = new URLSearchParams(location.search).get("model") === "small";
+  const moduleName = small ? "stt-small.wasm" : "stt.wasm";
   try {
     const t0 = performance.now();
-    await init();
+    els.perfBadge.textContent = `Loading ${moduleName}…`;
+    await init(new URL(`../pkg/${moduleName}`, import.meta.url));
     stt = new STT();
     stt.warmup();
     const loadMs = Math.round(performance.now() - t0);
@@ -516,12 +688,13 @@ drawMeter();
     els.micBtn.disabled = false;
     els.sampleBtn.disabled = false;
     els.teachBtn.disabled = false;
-    els.perfBadge.textContent = `16 kHz Conformer + DTW · Ready (${loadMs} ms)`;
+    updateVoiceControls();
+    els.perfBadge.textContent = `${small ? "Small" : "16 kHz"} Conformer + DTW · Ready (${loadMs} ms)`;
     updateStatus();
-    log(`stt.wasm loaded & model warmed up in ${loadMs} ms`);
+    log(`${moduleName} loaded & model warmed up in ${loadMs} ms`);
   } catch (err) {
     els.perfBadge.textContent = "Load Failed";
-    els.statusText.textContent = `Failed to initialize stt.wasm: ${err.message}`;
+    els.statusText.textContent = `Failed to initialize ${moduleName}: ${err.message}`;
     log(`fatal: ${err.message}`);
   }
 })();

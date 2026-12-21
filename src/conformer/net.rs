@@ -39,7 +39,7 @@ fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
-struct Linear {
+pub(super) struct Linear {
     w: Vec<f32>,
     b: Vec<f32>,
     rows: usize,
@@ -47,7 +47,7 @@ struct Linear {
 }
 
 impl Linear {
-    fn load(weights: &mut Weights, name: &str, rows: usize, cols: usize, bias: bool) -> Result<Linear, String> {
+    pub(super) fn load(weights: &mut Weights, name: &str, rows: usize, cols: usize, bias: bool) -> Result<Linear, String> {
         Ok(Linear {
             w: weights.take(&format!("{name}.w"), rows * cols)?,
             b: if bias { weights.take(&format!("{name}.b"), rows)? } else { vec![0.0; rows] },
@@ -57,7 +57,7 @@ impl Linear {
     }
 
     /// `x` holds `n` vectors of `cols`; returns `n` vectors of `rows`.
-    fn apply(&self, x: &[f32], n: usize) -> Vec<f32> {
+    pub(super) fn apply(&self, x: &[f32], n: usize) -> Vec<f32> {
         let mut y = vec![0.0f32; n * self.rows];
         for t in 0..n {
             let input = &x[t * self.cols..(t + 1) * self.cols];
@@ -70,17 +70,17 @@ impl Linear {
     }
 }
 
-struct LayerNorm {
+pub(super) struct LayerNorm {
     w: Vec<f32>,
     b: Vec<f32>,
 }
 
 impl LayerNorm {
-    fn load(weights: &mut Weights, name: &str, d: usize) -> Result<LayerNorm, String> {
+    pub(super) fn load(weights: &mut Weights, name: &str, d: usize) -> Result<LayerNorm, String> {
         Ok(LayerNorm { w: weights.take(&format!("{name}.w"), d)?, b: weights.take(&format!("{name}.b"), d)? })
     }
 
-    fn apply(&self, x: &[f32], n: usize) -> Vec<f32> {
+    pub(super) fn apply(&self, x: &[f32], n: usize) -> Vec<f32> {
         let d = self.w.len();
         let mut y = vec![0.0f32; n * d];
         for t in 0..n {

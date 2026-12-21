@@ -11,6 +11,12 @@ use std::path::Path;
 use std::time::Instant;
 use stt::{decode_wav, Conformer, Mode, Resampler, SttConfig, SttEvent, SAMPLE_RATE, STT};
 
+#[cfg(not(feature = "embedded-model"))]
+fn missing_model() -> ! {
+    eprintln!("Pass --model weights.bin when built without embedded-model");
+    std::process::exit(2);
+}
+
 fn write_f32_matrix(path: &str, rows: usize, cols: usize, data: &[f32]) {
     let mut out = Vec::with_capacity(8 + data.len() * 4);
     out.extend_from_slice(&(rows as u32).to_le_bytes());
@@ -72,14 +78,19 @@ fn main() {
         let wav_bytes = std::fs::read(&files[0]).expect("cannot read WAV file");
         let audio = decode_wav(&wav_bytes).expect("invalid WAV file");
         let mut samples = Vec::new();
-        Resampler::new(audio.sample_rate, SAMPLE_RATE).process(&audio.samples, &mut samples);
+        let mut resampler = Resampler::new(audio.sample_rate, SAMPLE_RATE);
+        resampler.process(&audio.samples, &mut samples);
+        resampler.finish(&mut samples);
 
         let model = match &model_path {
             Some(p) => {
                 let bytes = std::fs::read(p).expect("cannot read model file");
                 std::sync::Arc::new(Conformer::from_bytes(&bytes).expect("invalid model weights"))
             }
+            #[cfg(feature = "embedded-model")]
             None => stt::embedded_conformer().expect("embedded model unavailable"),
+            #[cfg(not(feature = "embedded-model"))]
+            None => missing_model(),
         };
 
         let (features, frames) = model.features(&samples);
@@ -103,7 +114,10 @@ fn main() {
             let bytes = std::fs::read(p).expect("cannot read model file");
             STT::with_model(SttConfig::default(), &bytes).expect("invalid model weights")
         }
+        #[cfg(feature = "embedded-model")]
         None => STT::default(),
+        #[cfg(not(feature = "embedded-model"))]
+        None => missing_model(),
     };
     engine.warmup().expect("failed to initialize speech model");
 
@@ -115,6 +129,8 @@ fn main() {
             .unwrap_or_else(|e| panic!("cannot decode {}: {e}", path.display()));
 
         if stream_mode {
+            // Each file starts its own clock and background estimate.
+            engine.reset();
             engine.set_config(SttConfig {
                 sample_rate: audio.sample_rate,
                 mode: Mode::Dictation,

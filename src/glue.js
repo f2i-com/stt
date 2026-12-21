@@ -2,6 +2,19 @@
 // Compiled directly inside `stt.wasm` (`stt_glue_ptr` / `stt_glue_len`) so a single `.wasm`
 // file contains its own complete JS bindings, Conformer speech model, DTW command matcher,
 // and inline Web Worker + AudioWorklet microphone pipeline with zero external dependencies.
+// Default speech weights adapted from NVIDIA's stt_en_conformer_ctc_small,
+// https://huggingface.co/nvidia/stt_en_conformer_ctc_small, CC BY 4.0
+// https://creativecommons.org/licenses/by/4.0/ (103-level and int8 quantization,
+// folded batch normalization and transposed convolutions).
+// English context scores pruned and quantized from the public-domain
+// LibriSpeech language model by Vassil Panayotov et al., https://www.openslr.org/11/
+// STT speaker models trained on mixtures from Pete Warden's Speech Commands
+// v0.02 (https://download.tensorflow.org/data/speech_commands_v0.02.tar.gz) and
+// Vassil Panayotov's LibriSpeech train-clean-5 (https://www.openslr.org/31/).
+// Both training sources are CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+// Default builds include a filtered, hashed index of david47k's top-english-wordlists
+// (Google Books Ngrams), https://github.com/david47k/top-english-wordlists
+// licensed under CC BY 3.0, https://creativecommons.org/licenses/by/3.0/
 //
 // Evaluated via `Function("wasm", "wasmModule", code)(instance.exports, module)`
 // -> `{ STT, Dictation, Listener, decodeWav, encodeWav }`.
@@ -203,6 +216,27 @@ function bindSTT(w, wasmMod = null) {
   const WORKER_SOURCE = `
     let stt = null;
     let lastSpeaking = false;
+    const syncSpeaker = ({ autoSpeaker, speaker }) => {
+      if (autoSpeaker) stt.setAutoSpeaker(true);
+      else if (speaker) stt.importSpeaker(speaker);
+      else stt.clearSpeaker();
+      return { hasSpeaker: stt.hasSpeaker, autoSpeaker: stt.autoSpeaker };
+    };
+    const publish = (events, tookMs) => {
+      if (events.length) {
+        for (const e of events) e.tookMs = tookMs;
+        const syncedCommands = events.some((e) => e.type === "taught") ? stt.exportCommands() : null;
+        self.postMessage(
+          { type: "events", events, syncedCommands },
+          syncedCommands ? [syncedCommands.buffer] : []
+        );
+      }
+      const speaking = stt.speaking;
+      if (speaking !== lastSpeaking) {
+        lastSpeaking = speaking;
+        self.postMessage({ type: "speaking", speaking });
+      }
+    };
     self.onmessage = async (ev) => {
       const m = ev.data;
       try {
@@ -217,37 +251,26 @@ function bindSTT(w, wasmMod = null) {
             ? { ...m.settings, model: new Uint8Array(m.model) }
             : m.settings;
           stt = new STT(initOpts);
+          if (m.wordHints?.length) stt.setWordHints(m.wordHints);
+          if (m.teaching) stt.teachNext(m.teaching);
+          const voice = syncSpeaker(m);
           if (m.commands && m.commands.byteLength) {
             stt.importCommands(new Uint8Array(m.commands));
           }
           if (stt.mode !== "commands") stt.warmup();
-          self.postMessage({ type: "ready", id: m.id });
+          self.postMessage({ type: "ready", id: m.id, ...voice });
         } else if (m.type === "audio" && stt) {
           const t0 = performance.now();
-          const events = stt.push(m.samples);
-          const tookMs = performance.now() - t0;
-          const speaking = stt.speaking;
-          const levelDb = stt.levelDb;
-          const floorDb = stt.floorDb;
-          if (events.length) {
-            for (const e of events) e.tookMs = tookMs;
-            let syncedCommands = null;
-            if (events.some((e) => e.type === "taught")) {
-              syncedCommands = stt.exportCommands();
-            }
-            self.postMessage(
-              { type: "events", events, syncedCommands },
-              syncedCommands ? [syncedCommands.buffer] : []
-            );
-          }
-          if (speaking !== lastSpeaking) {
-            lastSpeaking = speaking;
-            self.postMessage({ type: "speaking", speaking });
-          }
-          self.postMessage({ type: "level", levelDb, floorDb, speaking });
+          publish(stt.push(m.samples), performance.now() - t0);
+          self.postMessage({ type: "level", levelDb: stt.levelDb, floorDb: stt.floorDb, speaking: stt.speaking });
         } else if (m.type === "configure" && stt) {
           const s = stt.configure(m.options);
           self.postMessage({ type: "reply", id: m.id, value: s });
+        } else if (m.type === "setWordHints" && stt) {
+          stt.setWordHints(m.words);
+          self.postMessage({ type: "reply", id: m.id });
+        } else if (m.type === "setSpeaker" && stt) {
+          self.postMessage({ type: "reply", id: m.id, value: syncSpeaker(m) });
         } else if (m.type === "teachNext" && stt) {
           if (m.label) stt.teachNext(m.label);
           else stt.cancelTeach();
@@ -265,9 +288,7 @@ function bindSTT(w, wasmMod = null) {
         } else if (m.type === "flush" && stt) {
           const t0 = performance.now();
           const events = stt.flush();
-          const tookMs = performance.now() - t0;
-          for (const e of events) e.tookMs = tookMs;
-          if (events.length) self.postMessage({ type: "events", events });
+          publish(events, performance.now() - t0);
           self.postMessage({ type: "reply", id: m.id, value: events });
         } else if (m.type === "stop") {
           let bytes = null;
@@ -290,18 +311,29 @@ function bindSTT(w, wasmMod = null) {
         super();
         this.buffer = new Float32Array(1024);
         this.fill = 0;
+        this.paused = false;
+        this.port.onmessage = ({ data }) => {
+          if (data.paused !== undefined) this.paused = data.paused;
+          if (data.drain) {
+            this.send();
+            // Same port as the audio so the acknowledgement cannot overtake it.
+            this.port.postMessage(data.drain);
+          }
+        };
+      }
+      send() {
+        if (!this.fill) return;
+        const out = this.buffer.slice(0, this.fill);
+        this.port.postMessage(out, [out.buffer]);
+        this.fill = 0;
       }
       process(inputs) {
         const input = inputs[0];
         const ch = input && input[0];
-        if (ch) {
+        if (ch && !this.paused) {
           for (let i = 0; i < ch.length; i++) {
             this.buffer[this.fill++] = ch[i];
-            if (this.fill === this.buffer.length) {
-              const out = this.buffer.slice();
-              this.port.postMessage(out, [out.buffer]);
-              this.fill = 0;
-            }
+            if (this.fill === this.buffer.length) this.send();
           }
         }
         return true;
@@ -310,9 +342,28 @@ function bindSTT(w, wasmMod = null) {
     registerProcessor("stt-tap", SttTapProcessor);
   `;
 
+  // A processor name may only be registered once per AudioContext. Concurrent
+  // sessions can share the load, and a failed load can be retried.
+  const worklets = new WeakMap();
+  const loadWorklet = (ctx) => {
+    if (!worklets.has(ctx)) {
+      const url = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "text/javascript" }));
+      worklets.set(ctx, ctx.audioWorklet.addModule(url)
+        .catch((err) => { worklets.delete(ctx); throw err; })
+        .finally(() => URL.revokeObjectURL(url)));
+    }
+    return worklets.get(ctx);
+  };
+
+  const checkBoolean = (enabled, method) => {
+    if (typeof enabled !== "boolean") throw new TypeError(method + " expects a boolean");
+  };
+
   class STT {
     #handle;
     #customModelBytes = null;
+    #wordHints = [];
+    #autoSpeaker = false;
 
     constructor(options) {
       let optsPayload = options;
@@ -383,6 +434,77 @@ function bindSTT(w, wasmMod = null) {
       const [ptr, len] = writeUtf8(serializePayload(options));
       if (w.stt_configure(h, ptr, len) < 0) throw new Error(readJsonText());
       return readJson();
+    }
+
+    /** Replace dictation word hints. Pass [] to clear them. */
+    setWordHints(words) {
+      const h = this.#checkHandle();
+      if (!Array.isArray(words) || words.some((word) => typeof word !== "string")) {
+        throw new TypeError("word hints must be an array of strings");
+      }
+      const copy = [...words];
+      const [ptr, len] = writeUtf8(JSON.stringify(copy));
+      if (w.stt_set_word_hints(h, ptr, len) < 0) throw new Error(readJsonText());
+      this.#wordHints = copy;
+    }
+
+    /** Follow a recurring speaker in dictation. Enabling this removes any manual profile. */
+    setAutoSpeaker(enabled) {
+      const h = this.#checkHandle();
+      checkBoolean(enabled, "setAutoSpeaker");
+      if (w.stt_set_auto_speaker(h, enabled ? 1 : 0) < 0) throw new Error(readJsonText());
+      this.#autoSpeaker = enabled;
+    }
+
+    get autoSpeaker() {
+      this.#checkHandle();
+      return this.#autoSpeaker;
+    }
+
+    /** Replace this instance's speaker profile with one derived from a speech clip. */
+    enrollSpeaker(input, sampleRate) {
+      const h = this.#checkHandle();
+      const audio = unpackAudioInput(input, sampleRate, 0);
+      const pcm = audio.kind === "wav" ? decodeWav(audio.bytes) : audio;
+      const [ptr, len] = writeF32(pcm.samples);
+      const sr = pcm.sampleRate ? Math.max(4000, Math.round(Number(pcm.sampleRate))) : 0;
+      if (w.stt_enroll_speaker(h, ptr, len, sr) < 0) throw new Error(readJsonText());
+      this.#autoSpeaker = false;
+    }
+
+    /** Limit dictation filtering to likely overlap. Taught commands still use the enrolled voice. */
+    setOverlapOnly(enabled) {
+      const h = this.#checkHandle();
+      checkBoolean(enabled, "setOverlapOnly");
+      if (w.stt_set_overlap_only(h, enabled ? 1 : 0) < 0) throw new Error(readJsonText());
+    }
+
+    clearSpeaker() {
+      if (w.stt_clear_speaker(this.#checkHandle()) < 0) throw new Error(readJsonText());
+      this.#autoSpeaker = false;
+    }
+
+    get hasSpeaker() {
+      const result = w.stt_has_speaker(this.#checkHandle());
+      if (result < 0) throw new Error(readJsonText());
+      return result !== 0;
+    }
+
+    /** Returns a copy of the opaque profile, separate from command exports. */
+    exportSpeaker() {
+      if (w.stt_export_speaker(this.#checkHandle()) < 0) throw new Error(readJsonText());
+      const profile = copyBytes();
+      if (!profile.length && this.hasSpeaker) throw new Error("Could not export speaker profile");
+      return profile;
+    }
+
+    importSpeaker(bytes) {
+      const h = this.#checkHandle();
+      const profile = toUint8Array(bytes);
+      if (!profile?.length) throw new TypeError("Expected a nonempty speaker profile");
+      const [ptr, len] = writeBytes(profile);
+      if (w.stt_import_speaker(h, ptr, len) < 0) throw new Error(readJsonText());
+      this.#autoSpeaker = false;
     }
 
     reset() {
@@ -651,13 +773,17 @@ function bindSTT(w, wasmMod = null) {
      * Returns a `ListenSession` controller (`{ stop(), flush(), pause(), resume(), teachNext(), ... }`).
      */
     async listen(options = {}) {
-      const self = this;
       this.#checkHandle();
       if (!globalThis.navigator?.mediaDevices?.getUserMedia && !options.stream) {
         throw new Error("Microphone capture (navigator.mediaDevices.getUserMedia) is not available in this environment");
       }
 
+      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
+      if (!Ctx && !options.audioContext) {
+        throw new Error("Web Audio API (AudioContext) is not available in this environment");
+      }
       const ownStream = !options.stream;
+      const ownContext = !options.audioContext;
       const mediaStream =
         options.stream ||
         (await globalThis.navigator.mediaDevices.getUserMedia({
@@ -670,21 +796,38 @@ function bindSTT(w, wasmMod = null) {
           },
         }));
 
-      const Ctx = globalThis.AudioContext || globalThis.webkitAudioContext;
-      if (!Ctx && !options.audioContext) {
-        if (ownStream) mediaStream.getTracks().forEach((t) => t.stop());
-        throw new Error("Web Audio API (AudioContext) is not available in this environment");
+      let ctx;
+      const release = async () => {
+        if (ownStream) mediaStream.getTracks().forEach((track) => track.stop());
+        if (ownContext && ctx?.close) {
+          try { await ctx.close(); } catch {}
+        }
+      };
+      try {
+        ctx = options.audioContext || new Ctx();
+        if (ctx.state === "suspended") await ctx.resume();
+        return await this.#attach(options, mediaStream, ctx, release);
+      } catch (err) {
+        await release();
+        throw err;
       }
-      const ownContext = !options.audioContext;
-      const ctx = options.audioContext || new Ctx();
-      if (ctx.state === "suspended") await ctx.resume();
+    }
 
+    async #attach(options, mediaStream, ctx, release) {
+      const self = this;
       const sessionSettings = {
-        ...this.settings,
         sampleRate: Math.round(ctx.sampleRate),
       };
       if (options.mode) sessionSettings.mode = options.mode;
       this.configure(sessionSettings);
+
+      const sourceNode = ctx.createMediaStreamSource(mediaStream);
+      const useWorklet = ctx.audioWorklet && typeof AudioWorkletNode !== "undefined";
+      if (useWorklet) await loadWorklet(ctx);
+      // Ask Web Audio to downmix multi-channel inputs, including right-only microphones.
+      const tapNode = useWorklet ? new AudioWorkletNode(ctx, "stt-tap", {
+        numberOfInputs: 1, numberOfOutputs: 0, channelCount: 1, channelCountMode: "explicit",
+      }) : ctx.createScriptProcessor(1024, 1, 1);
 
       const dispatchEvents = (events) => {
         for (const ev of events) {
@@ -701,6 +844,8 @@ function bindSTT(w, wasmMod = null) {
       let worker = null;
       let rpcSeq = 0;
       const pendingRpc = new Map();
+      const speakerMatches = (state) =>
+        state.hasSpeaker === self.hasSpeaker && state.autoSpeaker === self.autoSpeaker;
 
       const callWorker = (payload, transfer = []) =>
         new Promise((resolve, reject) => {
@@ -726,11 +871,18 @@ function bindSTT(w, wasmMod = null) {
                 const entry = pendingRpc.get(d.id);
                 if (entry) {
                   pendingRpc.delete(d.id);
-                  entry.resolve(d.value);
+                  if (d.type === "ready" && !speakerMatches(d)) {
+                    entry.reject(new Error("Worker speaker profile did not initialize"));
+                  } else {
+                    entry.resolve(d.value);
+                  }
                 }
               } else if (d.type === "events") {
                 if (d.syncedCommands) {
                   this.importCommands(new Uint8Array(d.syncedCommands));
+                  if (d.events.some((e) => e.type === "taught" && e.label === this.teaching)) {
+                    this.cancelTeach();
+                  }
                 }
                 dispatchEvents(d.events);
               } else if (d.type === "speaking") {
@@ -752,12 +904,19 @@ function bindSTT(w, wasmMod = null) {
             };
 
             worker.onerror = (ev) => {
-              reject(new Error(ev.message || "STT Web Worker failed to start"));
+              const err = new Error(ev.message || "STT Web Worker failed");
+              for (const entry of pendingRpc.values()) entry.reject(err);
+              pendingRpc.clear();
+              worker?.terminate();
+              worker = null;
+              if (typeof options.onError === "function") options.onError(err);
             };
 
             const cmds = this.exportCommands();
+            const speaker = this.hasSpeaker ? this.exportSpeaker().buffer : null;
             const customModel = this.#customModelBytes ? this.#customModelBytes.slice() : null;
             const transfers = [cmds.buffer];
+            if (speaker) transfers.push(speaker);
             if (customModel) transfers.push(customModel.buffer);
             worker.postMessage(
               {
@@ -765,6 +924,10 @@ function bindSTT(w, wasmMod = null) {
                 id: initId,
                 wasmModule: wasmMod,
                 settings: this.settings,
+                wordHints: this.#wordHints,
+                teaching: this.teaching,
+                autoSpeaker: this.autoSpeaker,
+                speaker,
                 commands: cmds.buffer,
                 model: customModel ? customModel.buffer : null,
               },
@@ -780,19 +943,27 @@ function bindSTT(w, wasmMod = null) {
         }
       }
 
-      if (!worker && this.mode !== "commands") {
-        this.warmup();
+      if (!worker) {
+        if (this.mode !== "commands") this.warmup();
+        // Match a fresh worker's detector, stream clock and speaker history.
+        // reset() also disarms teaching, which should survive opening the mic.
+        const teaching = this.teaching;
+        this.reset();
+        if (teaching) this.teachNext(teaching);
       }
 
       let paused = false;
       let stopped = false;
+      let changingSpeaker = false;
       let lastMainSpeaking = false;
+      let drainTap = null;
 
       const onSamples = (samples) => {
-        if (paused || stopped) return;
+        // Worklets gate capture at the source. Accept audio already in flight
+        // until their final acknowledgement, including the partial last packet.
+        if (!drainTap && (paused || stopped || changingSpeaker)) return;
         if (worker) {
-          const copy = samples.slice();
-          worker.postMessage({ type: "audio", samples: copy }, [copy.buffer]);
+          worker.postMessage({ type: "audio", samples }, [samples.buffer]);
         } else {
           try {
             const t0 = typeof performance !== "undefined" ? performance.now() : 0;
@@ -814,39 +985,135 @@ function bindSTT(w, wasmMod = null) {
         }
       };
 
-      const sourceNode = ctx.createMediaStreamSource(mediaStream);
-      let tapNode = null;
-      if (ctx.audioWorklet && typeof AudioWorkletNode !== "undefined") {
-        const tapUrl = URL.createObjectURL(new Blob([WORKLET_SOURCE], { type: "text/javascript" }));
-        try {
-          await ctx.audioWorklet.addModule(tapUrl);
-        } finally {
-          URL.revokeObjectURL(tapUrl);
-        }
-        tapNode = new AudioWorkletNode(ctx, "stt-tap", { numberOfInputs: 1, numberOfOutputs: 0 });
-        tapNode.port.onmessage = (m) => onSamples(m.data);
-        sourceNode.connect(tapNode);
-      } else {
-        tapNode = ctx.createScriptProcessor(1024, 1, 1);
-        tapNode.onaudioprocess = (e) => onSamples(e.inputBuffer.getChannelData(0).slice());
-        const mute = ctx.createGain();
-        mute.gain.value = 0;
-        sourceNode.connect(tapNode);
-        tapNode.connect(mute);
-        mute.connect(ctx.destination);
+      if (useWorklet) {
+        const drains = new Map();
+        let failed = false;
+        tapNode.onprocessorerror = () => {
+          failed = true;
+          for (const finish of drains.values()) finish();
+        };
+        tapNode.port.onmessage = ({ data }) => {
+          if (typeof data === "number") drains.get(data)?.();
+          else onSamples(data);
+        };
+        drainTap = (stop = false) => new Promise((resolve) => {
+          if (failed || ctx.state === "closed") return resolve();
+          const id = ++rpcSeq;
+          const finish = () => {
+            clearTimeout(timer);
+            drains.delete(id);
+            resolve();
+          };
+          // A suspended or closing context may never service a port message.
+          const timer = setTimeout(finish, 500);
+          drains.set(id, finish);
+          try { tapNode.port.postMessage({ drain: id, paused: stop || paused }); }
+          catch { finish(); }
+        });
       }
+      try {
+        if (!useWorklet) {
+          tapNode.onaudioprocess = (e) => onSamples(e.inputBuffer.getChannelData(0).slice());
+          const mute = ctx.createGain();
+          mute.gain.value = 0;
+          tapNode.connect(mute);
+          mute.connect(ctx.destination);
+        }
+        sourceNode.connect(tapNode);
+      } catch (err) {
+        worker?.terminate();
+        throw err;
+      }
+
+      const setPaused = (value) => {
+        if (stopped) return;
+        paused = value;
+        if (drainTap && !changingSpeaker) tapNode.port.postMessage({ paused });
+      };
+      const flushMain = () => {
+        const events = self.flush();
+        if (events.length) dispatchEvents(events);
+        if (lastMainSpeaking) {
+          lastMainSpeaking = false;
+          if (typeof options.onSpeaking === "function") options.onSpeaking(false);
+        }
+        return events;
+      };
+
+      const flush = async () => {
+        if (stopped) return [];
+        if (drainTap) await drainTap(changingSpeaker);
+        if (worker) return callWorker({ type: "flush" });
+        return flushMain();
+      };
+      // Finish pending audio before changing filters. Automatic selection
+      // happens independently in the worker. Keep an existing pause intact.
+      const changeSpeaker = async (update) => {
+        if (stopped) throw new Error("Microphone session has stopped");
+        if (changingSpeaker) throw new Error("Speaker update already in progress");
+        changingSpeaker = true;
+        try {
+          await flush();
+          if (stopped) throw new Error("Microphone session has stopped");
+          const wasAuto = self.autoSpeaker;
+          const previous = worker && self.hasSpeaker ? self.exportSpeaker() : null;
+          update();
+          if (worker) {
+            try {
+              const speaker = self.hasSpeaker ? self.exportSpeaker().buffer : null;
+              const state = await callWorker(
+                { type: "setSpeaker", speaker, autoSpeaker: self.autoSpeaker }, speaker ? [speaker] : []
+              );
+              if (!speakerMatches(state)) throw new Error("Worker speaker profile did not update");
+            } catch (err) {
+              if (wasAuto) self.setAutoSpeaker(true);
+              else if (previous) self.importSpeaker(previous);
+              else self.clearSpeaker();
+              throw err;
+            }
+          }
+        } finally {
+          changingSpeaker = false;
+          if (!stopped && drainTap) tapNode.port.postMessage({ paused });
+        }
+      };
 
       return {
         sampleRate: Math.round(ctx.sampleRate),
-        usingWorker: Boolean(worker),
+        get usingWorker() { return Boolean(worker); },
         get paused() { return paused; },
         get active() { return !stopped; },
-        pause() { paused = true; },
-        resume() { paused = false; },
+        pause() { setPaused(true); },
+        resume() { setPaused(false); },
         async configure(opts) {
+          // The AudioContext fixes the input rate for this entire session.
+          // A saved preset may come from a different mic. Keep invalid values
+          // intact so the engine still rejects them atomically.
+          if (Number.isFinite(opts)) opts = sessionSettings.sampleRate;
+          else if (Number.isFinite(opts?.sampleRate) && opts.sampleRate > 0) {
+            opts = { ...opts, sampleRate: sessionSettings.sampleRate };
+          }
           const next = self.configure(opts);
           if (worker) return await callWorker({ type: "configure", options: opts });
           return next;
+        },
+        async setWordHints(words) {
+          self.setWordHints(words);
+          if (worker) await callWorker({ type: "setWordHints", words: self.#wordHints });
+        },
+        enrollSpeaker(input, sampleRate) {
+          return changeSpeaker(() => self.enrollSpeaker(input, sampleRate));
+        },
+        async setAutoSpeaker(enabled) {
+          checkBoolean(enabled, "setAutoSpeaker");
+          return changeSpeaker(() => self.setAutoSpeaker(enabled));
+        },
+        async setOverlapOnly(enabled) {
+          checkBoolean(enabled, "setOverlapOnly");
+          return changeSpeaker(() => self.setOverlapOnly(enabled));
+        },
+        clearSpeaker() {
+          return changeSpeaker(() => self.clearSpeaker());
         },
         async teachNext(label) {
           self.teachNext(label);
@@ -875,35 +1142,32 @@ function bindSTT(w, wasmMod = null) {
           }
           return ok;
         },
-        async flush() {
-          if (stopped) return [];
-          if (worker) return await callWorker({ type: "flush" });
-          const events = self.flush();
-          if (events.length) dispatchEvents(events);
-          return events;
-        },
+        flush,
         async stop() {
           if (stopped) return;
           stopped = true;
+          if (drainTap) {
+            await drainTap(true);
+            tapNode.port.onmessage = null;
+            tapNode.port.close();
+          }
           try { sourceNode.disconnect(); } catch {}
-          try { if (tapNode) tapNode.disconnect(); } catch {}
-          if (ownStream) {
-            for (const track of mediaStream.getTracks()) track.stop();
-          }
-          if (ownContext && typeof ctx.close === "function") {
-            try { await ctx.close(); } catch {}
-          }
+          try { tapNode.disconnect(); } catch {}
+          await release();
           if (worker) {
             try {
               await callWorker({ type: "flush" });
               const synced = await callWorker({ type: "stop" });
               if (synced) self.importCommands(new Uint8Array(synced));
             } catch {}
-            worker.terminate();
+            worker?.terminate();
             worker = null;
           } else {
-            const rem = self.flush();
-            if (rem.length) dispatchEvents(rem);
+            try { flushMain(); }
+            finally {
+              // The caller's engine outlives a non-worker session.
+              if (self.autoSpeaker) self.setAutoSpeaker(true);
+            }
           }
         },
       };

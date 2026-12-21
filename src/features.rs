@@ -154,7 +154,9 @@ pub fn endpoints(level_db: &[f32]) -> Option<(usize, usize)> {
         return None;
     }
     let mut sorted = level_db.to_vec();
-    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    // `total_cmp` is a true total order even with NaN present; a comparator that calls NaN
+    // "equal" to everything is not, and the standard sort may panic when it notices.
+    sorted.sort_by(|a, b| a.total_cmp(b));
     let floor = sorted[n / 20];
     let peak = sorted[(n * 97 / 100).min(n - 1)];
     if peak - floor < 6.0 || peak < -70.0 {

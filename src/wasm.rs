@@ -570,7 +570,13 @@ mod abi {
             if len == 0 || ptr == 0 {
                 return Vec::new();
             }
-            unsafe { std::slice::from_raw_parts(ptr as *const f32, len) }.to_vec()
+            // Features are normalised over a whole phrase, so a single NaN or infinite sample
+            // (a glitch in the host's audio pipeline) would otherwise blank the entire result.
+            // Such samples are read as silence instead.
+            unsafe { std::slice::from_raw_parts(ptr as *const f32, len) }
+                .iter()
+                .map(|&v| if v.is_finite() { v } else { 0.0 })
+                .collect()
         }
 
         fn get_inst(&self, handle: i32) -> Result<&STT, String> {
@@ -791,6 +797,128 @@ mod abi {
             let json = settings_to_json(inst.config());
             h.out_json = json;
             0
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_set_word_hints(handle: i32, ptr: usize, len: usize) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            let values = match h.read_str(ptr, len).and_then(|raw| parse_json(&raw)) {
+                Ok(JsonVal::Arr(values)) => values,
+                Ok(_) => return h.set_err("word hints must be an array of strings"),
+                Err(e) => return h.set_err(e),
+            };
+            let mut words = Vec::with_capacity(values.len());
+            for value in values {
+                let JsonVal::Str(word) = value else {
+                    return h.set_err("each word hint must be a string");
+                };
+                words.push(word);
+            }
+            match h.get_inst_mut(handle).and_then(|inst| inst.set_word_hints(&words)) {
+                Ok(()) => 0,
+                Err(e) => h.set_err(e),
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_enroll_speaker(handle: i32, ptr: usize, len: usize, sample_rate: u32) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            let mut pcm = h.read_f32(ptr, len);
+            let result = h.get_inst_mut(handle).and_then(|inst| {
+                let sr = if sample_rate == 0 { inst.sample_rate() } else { sample_rate };
+                inst.enroll_speaker(&pcm, sr)
+            });
+            // The JS bridge may have decoded a reference WAV immediately before
+            // this call. Do not retain the recording in reusable I/O buffers.
+            pcm.fill(0.0);
+            h.scratch_f32.fill(0.0);
+            h.scratch_in.fill(0);
+            h.out_samples.fill(0.0);
+            h.out_samples.clear();
+            match result {
+                Ok(()) => 0,
+                Err(e) => h.set_err(e),
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_set_auto_speaker(handle: i32, enabled: i32) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            match h.get_inst_mut(handle).and_then(|inst| inst.set_auto_speaker(enabled != 0)) {
+                Ok(()) => 0,
+                Err(e) => h.set_err(e),
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_set_overlap_only(handle: i32, enabled: i32) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            match h.get_inst_mut(handle).and_then(|inst| inst.set_overlap_only(enabled != 0)) {
+                Ok(()) => 0,
+                Err(e) => h.set_err(e),
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_has_speaker(handle: i32) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            match h.get_inst(handle) {
+                Ok(inst) => i32::from(inst.has_speaker()),
+                Err(e) => h.set_err(e),
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_clear_speaker(handle: i32) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            match h.get_inst_mut(handle) {
+                Ok(inst) => {
+                    inst.clear_speaker();
+                    h.out_bytes.fill(0);
+                    h.out_bytes.clear();
+                    0
+                }
+                Err(e) => h.set_err(e),
+            }
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_export_speaker(handle: i32) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            let bytes = match h.get_inst(handle) {
+                Ok(inst) => inst.export_speaker(),
+                Err(e) => return h.set_err(e),
+            };
+            h.out_bytes = bytes;
+            0
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn stt_import_speaker(handle: i32, ptr: usize, len: usize) -> i32 {
+        HOST.with(|h| {
+            let mut h = h.borrow_mut();
+            let bytes = h.read_bytes(ptr, len);
+            let result = h.get_inst_mut(handle).and_then(|inst| inst.import_speaker(&bytes));
+            h.scratch_in.fill(0);
+            match result {
+                Ok(()) => 0,
+                Err(e) => h.set_err(e),
+            }
         })
     }
 
