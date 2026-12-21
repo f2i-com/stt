@@ -19,7 +19,14 @@ fs.mkdirSync(pkgDir, { recursive: true });
 console.log("[stt] Compiling Rust -> wasm32-unknown-unknown (release, +simd128)...");
 const build = ["build", "--target-dir", targetDir, "--target", "wasm32-unknown-unknown", "--release", "--lib"];
 if (small) build.push("--features", "small-model");
-execFileSync("cargo", build, { cwd: root, stdio: "inherit" });
+// The shared resumable decoder costs a few extra KiB. For the CPU-only
+// small bundle keep vectorization while avoiding the extra code expansion
+// of -O3, which would otherwise force the slow size-only fallback below.
+execFileSync("cargo", build, {
+  cwd: root,
+  stdio: "inherit",
+  env: small ? { ...process.env, CARGO_PROFILE_RELEASE_OPT_LEVEL: "2" } : process.env,
+});
 
 const rawWasmPath = path.join(targetDir, "wasm32-unknown-unknown", "release", "stt.wasm");
 const outWasmPath = path.join(pkgDir, moduleFile);
@@ -608,7 +615,10 @@ fs.writeFileSync(
       repository: { type: "git", url: "https://github.com/f2i-com/stt.git" },
       main: "stt.js",
       types: "stt.d.ts",
-      files: ["stt.wasm", "stt.wasm.br", "stt-small.wasm", "stt-small.wasm.br", "stt.js", "stt.d.ts"],
+      files: [
+        "stt.wasm", "stt.wasm.br", "stt-small.wasm", "stt-small.wasm.br", "stt.js", "stt.d.ts",
+        "stt-webgpu.wasm", "stt-small-webgpu.wasm", "webgpu.mjs", "webgpu.d.mts",
+      ],
     },
     null,
     2

@@ -1,12 +1,13 @@
 # STT (`stt.computer`)
 
-**STT** ([stt.computer](https://stt.computer)) is an English speech-to-text and taught voice-command engine written in pure Rust and compiled to a **single self-contained WebAssembly file (`stt.wasm`)**. Sister project to [**TTS** (`tts.computer`)](https://github.com/f2i-com/tts).
+**STT** is an English speech-to-text and taught voice-command engine written in pure Rust and compiled to a **single self-contained WebAssembly file (`stt.wasm`)**. Sister project to [**TTS** (`tts.computer`)](https://github.com/f2i-com/tts).
 
 Microphone streams, `.wav` / `.mp3` / `.webm` files, or `Float32Array` PCM go in — English transcripts with word-level timestamps & confidences, or matched voice commands, come out. **Zero servers, zero external WASM imports, and zero runtime dependencies.**
 
 - **Single-file `stt.wasm`** (11.39 MiB raw, 10.88 MiB with Brotli) with **0 external WASM imports**. The optional [small build](#choosing-a-build) is **just under 10 MiB raw, 9.49 MiB with Brotli**. Both include the 13M-parameter Conformer-CTC, English spelling and context models, voice filter, noise suppression, DTW command matcher and JavaScript `STT` SDK.
 - **Optional voice filter** can follow a recurring speaker automatically or use a voice you enrol. The three speaker networks take 362 KB combined. Audio stays on the device.
 - **3.29% word error rate** on LibriSpeech `test-clean` using the default decoder in the [native benchmark](#conformer-dictation-accuracy), with **word-level start/end timestamps and CTC confidence scores**
+- **[Optional WebGPU transcription](docs/webgpu.md)** runs the Conformer encoder on compatible hardware, with automatic CPU fallback for WAV and PCM recordings. Build the standalone browser or Node.js module with `npm run build:webgpu`.
 - **128-bit WASM SIMD** and an inline Web Worker for `stt.listen()` keep microphone inference off the browser's main thread.
 - **Taught voice commands + Hybrid mode** (`stt.teach()`, `stt.teachNext()`, `mode: "both"`) — enroll custom spoken commands in 1–3 examples via Dynamic Time Warping (**96.4%** digit accuracy, **93.9%** consumer microphone command accuracy) with zero neural network, or combine live commands and dictation simultaneously
 - **Seamless companion to [`TTS`](https://github.com/f2i-com/tts)** — `stt.transcribe()` accepts RIFF `.wav` bytes, `Float32Array`, Web Audio `AudioBuffer`, browser `File`/`Blob`, or `{ samples, sampleRate }` objects returned directly by `TTS`
@@ -545,7 +546,9 @@ cargo run --release --no-default-features --example transcribe -- --model models
 
 ### Choosing a build
 
-The demo uses the standard model by default. To try the small model after building it, open [the small demo](http://localhost:8081/demo/?model=small). Each page fetches just one module. The same SDK works with either build.
+The demo uses the standard model by default. To try the small model after building it, open [the small demo](http://localhost:8081/demo/?model=small). Both share the same SDK. Enabling WebGPU loads a second module on the first WAV transcription.
+
+For a ready-to-host Studio, extract [stt-demo-site.zip](https://github.com/f2i-com/stt/releases/download/v1.2.0/stt-demo-site.zip) into a folder on an HTTPS server. To build it yourself, run `npm run build`, `npm run build:small`, `npm run build:webgpu`, `npm run build:webgpu -- --small`, then `npm run build:site`. Serve `target/studio/` with JavaScript MIME types for `.js` and `.mjs`, and `application/wasm` for `.wasm`.
 
 ```js
 import init, { STT } from "./pkg/stt.js";

@@ -1,11 +1,14 @@
 {
   "name": "stt",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "type": "module",
   "description": "STT (stt.computer): self-contained speech recognition & taught voice commands in Rust/WASM.",
   "scripts": {
     "build": "node tools/build_wasm.mjs",
+    "build:webgpu": "node tools/build_webgpu.mjs",
+    "build:site": "node tools/build_site.mjs",
+    "test:webgpu": "node tests/webgpu.mjs",
     "build:small": "node tools/build_wasm.mjs --small",
     "test": "cargo test --release && node tests/smoke.mjs",
     "test:small": "cargo test --release --features small-model && node tests/smoke.mjs --small",

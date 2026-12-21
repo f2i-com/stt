@@ -245,6 +245,20 @@ body {
   accent-color: var(--accent);
 }
 
+.compute {
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.compute .voice-option { margin: 0; }
+.compute .voice-option:has(input:enabled) { cursor: pointer; }
+#computeNote { flex-basis: 100%; font-size: 12px; line-height: 1.45; color: var(--muted); }
+.studio-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 14px; font-size: 13px; }
+.studio-links a { color: var(--accent); text-underline-offset: 3px; }
+
 .voice-panel .voice-option + .voice-note {
   margin: 2px 0 0 21px;
 }

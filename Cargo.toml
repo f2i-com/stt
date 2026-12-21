@@ -1,6 +1,6 @@
 [package]
 name = "stt"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 homepage = "https://stt.computer"
 repository = "https://github.com/f2i-com/stt"
@@ -12,6 +12,8 @@ categories = ["multimedia::audio", "wasm"]
 crate-type = ["cdylib", "rlib"]
 
 [features]
+# Additional zero-import host API for the asynchronous WebGPU recognizer.
+webgpu = ["embedded-model"]
 default = ["embedded-model", "enhanced-decoding", "context-model", "noise-suppression", "speaker-separation"]
 # Include the small target-speaker mask for manual and automatic speaker selection.
 speaker-separation = []

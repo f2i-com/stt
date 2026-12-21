@@ -147,6 +147,41 @@ fn add_scaled(x: &mut [f32], y: &[f32], scale: f32) {
 }
 
 impl Encoder {
+    // Addresses into the shared, already dequantized model. The host packs these
+    // once, in the same order as the encoder operations (see src/webgpu.mjs).
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+    pub(crate) fn webgpu_layout(&self) -> Vec<usize> {
+        let mut layout = vec![self.d, self.heads, self.blocks.len(), self.classes, KERNEL, N_MELS];
+        let mut weights = |w: &[f32], b: &[f32]| {
+            layout.extend([w.as_ptr() as usize, w.len(), b.as_ptr() as usize, b.len()]);
+        };
+        weights(&self.conv0_w, &self.conv0_b);
+        weights(&self.conv1.w, &self.conv1.b);
+        weights(&self.sub_out.w, &self.sub_out.b);
+        for layer in &self.blocks {
+            weights(&layer.ff1_norm.w, &layer.ff1_norm.b);
+            weights(&layer.ff1_in.w, &layer.ff1_in.b);
+            weights(&layer.ff1_out.w, &layer.ff1_out.b);
+            weights(&layer.att_norm.w, &layer.att_norm.b);
+            weights(&layer.att_q.w, &layer.att_q.b);
+            weights(&layer.att_k.w, &layer.att_k.b);
+            weights(&layer.att_v.w, &layer.att_v.b);
+            weights(&layer.att_pos.w, &layer.att_pos.b);
+            weights(&layer.bias_u, &layer.bias_v);
+            weights(&layer.att_out.w, &layer.att_out.b);
+            weights(&layer.conv_norm.w, &layer.conv_norm.b);
+            weights(&layer.conv_in.w, &layer.conv_in.b);
+            weights(&layer.conv_dw, &layer.conv_dw_bias);
+            weights(&layer.conv_out.w, &layer.conv_out.b);
+            weights(&layer.ff2_norm.w, &layer.ff2_norm.b);
+            weights(&layer.ff2_in.w, &layer.ff2_in.b);
+            weights(&layer.ff2_out.w, &layer.ff2_out.b);
+            weights(&layer.out_norm.w, &layer.out_norm.b);
+        }
+        weights(&self.output.w, &self.output.b);
+        layout
+    }
+
     pub fn load(weights: &mut Weights, d: usize, heads: usize, classes: usize) -> Result<Encoder, String> {
         let channels = d;
         let ff = 4 * d;
@@ -217,6 +252,11 @@ impl Encoder {
             x = self.block(block, x, &positions, t);
         }
         let mut logits = self.output.apply(&x, t);
+        self.log_softmax(&mut logits);
+        (logits, t)
+    }
+
+    pub(super) fn log_softmax(&self, logits: &mut [f32]) {
         for row in logits.chunks_exact_mut(self.classes) {
             let max = row.iter().cloned().fold(f32::MIN, f32::max);
             let norm = max + row.iter().map(|v| (v - max).exp()).sum::<f32>().ln();
@@ -224,7 +264,6 @@ impl Encoder {
                 *v -= norm;
             }
         }
-        (logits, t)
     }
 
     /// Two 3×3 stride-2 convolutions with ReLU, then a linear layer: `frames × 80`
@@ -287,7 +326,7 @@ impl Encoder {
     }
 
     /// Sinusoidal encodings of the relative positions `t-1, t-2, …, -(t-1)`.
-    fn positions(&self, t: usize) -> Vec<f32> {
+    pub(super) fn positions(&self, t: usize) -> Vec<f32> {
         let d = self.d;
         let count = 2 * t - 1;
         let mut pe = vec![0.0f32; count * d];

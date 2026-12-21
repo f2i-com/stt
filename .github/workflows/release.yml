@@ -36,6 +36,12 @@ jobs:
           node tests/smoke.mjs
           npm run build:small
           npm run test:small
+          npm run build:webgpu
+          npm run test:webgpu
+          npm run build:webgpu -- --small
+          npm run test:webgpu -- --small
+          npm run build:site
+          (cd target/studio && zip -r ../../stt-demo-site.zip .)
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -43,10 +49,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
+          ASSETS="pkg/stt.wasm pkg/stt.wasm.br pkg/stt-small.wasm pkg/stt-small.wasm.br pkg/stt.js pkg/stt.d.ts"
+          ASSETS="$ASSETS pkg/stt-webgpu.wasm pkg/stt-small-webgpu.wasm pkg/webgpu.mjs pkg/webgpu.d.mts stt-demo-site.zip"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" pkg/stt.wasm pkg/stt.wasm.br pkg/stt-small.wasm pkg/stt-small.wasm.br pkg/stt.js pkg/stt.d.ts --clobber
+            gh release upload "$TAG" $ASSETS --clobber
           else
-            gh release create "$TAG" pkg/stt.wasm pkg/stt.wasm.br pkg/stt-small.wasm pkg/stt-small.wasm.br pkg/stt.js pkg/stt.d.ts \
+            gh release create "$TAG" $ASSETS \
               --title "STT ${TAG} — Self-Contained WebAssembly Release" \
               --generate-notes
           fi

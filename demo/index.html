@@ -12,7 +12,7 @@
   <header class="topbar">
     <div class="brand">
       <h1><span class="brand-dot" id="brandDot"></span>STT</h1>
-      <p class="tagline">Self-contained speech recognition &amp; voice commands in Rust + WebAssembly · Zero servers · Zero network</p>
+      <p class="tagline">Transcribe English and teach voice commands. Your audio stays on this device.</p>
     </div>
     <div class="topbar-right">
       <span class="badge live" id="perfBadge">Loading stt.wasm…</span>
@@ -48,6 +48,14 @@
             📂 Transcribe File
             <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac" hidden>
           </label>
+        </div>
+
+        <div class="row compute">
+          <label class="voice-option" title="Accelerate unfiltered WAV files and the sample. Live and filtered speech use CPU.">
+            <input type="checkbox" id="preferGpu" aria-describedby="computeNote" disabled> WebGPU for WAV files &amp; sample
+          </label>
+          <span class="badge" id="fileBackend" role="status">CPU</span>
+          <span id="computeNote">Automatic CPU fallback. Microphone and filtered audio use CPU.</span>
         </div>
 
         <div class="status-line" id="statusLine">
@@ -166,6 +174,10 @@
           <h2 class="panel-title">Telemetry Log</h2>
         </div>
         <div id="log" class="log-box"></div>
+        <div class="studio-links">
+          <a href="https://github.com/f2i-com/stt/blob/v1.2.0/docs/webgpu.md">WebGPU guide</a>
+          <a href="https://github.com/f2i-com/stt/releases/tag/v1.2.0">Download STT 1.2</a>
+        </div>
       </section>
     </div>
   </div>

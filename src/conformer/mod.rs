@@ -108,7 +108,7 @@ pub(crate) fn split_passes(
 
 pub struct Conformer {
     front_end: MelFrontEnd,
-    encoder: Encoder,
+    pub(crate) encoder: Encoder,
     vocab: Vec<String>,
 }
 
@@ -145,6 +145,16 @@ struct TokenSpan {
     peak_prob: f32,
 }
 
+// Ordinary callers use the local encoder, which never suspends. Only the
+// optional WebGPU host polls an inference again after its dispatch completes.
+fn local<F: std::future::Future>(future: F) -> F::Output {
+    use std::task::{Context, Poll, Waker};
+    match std::pin::pin!(future).poll(&mut Context::from_waker(Waker::noop())) {
+        Poll::Ready(result) => result,
+        Poll::Pending => unreachable!("local encoder cannot suspend"),
+    }
+}
+
 impl Conformer {
     /// Loads a weight file written by `tools/export_conformer.py`.
     pub fn from_bytes(bytes: &[u8]) -> Result<Conformer, String> {
@@ -175,9 +185,21 @@ impl Conformer {
         self.encoder.log_probs(features, frames)
     }
 
-    fn infer_path(&self, samples: &[f32]) -> (Vec<f32>, Vec<usize>) {
+    async fn infer_path(&self, samples: &[f32]) -> (Vec<f32>, Vec<usize>) {
         let (features, frames) = self.features(samples);
-        let (log_probs, _) = self.encoder.log_probs(&features, frames);
+        #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+        let log_probs = if crate::wasm::gpu::active() && frames > 0 {
+            let t = Encoder::output_frames(frames);
+            let mut logits = crate::wasm::gpu::dispatch(
+                features, self.encoder.positions(t), t * self.encoder.classes,
+            ).await;
+            self.encoder.log_softmax(&mut logits);
+            logits
+        } else {
+            self.encoder.log_probs(&features, frames).0
+        };
+        #[cfg(not(all(feature = "webgpu", target_arch = "wasm32")))]
+        let log_probs = self.encoder.log_probs(&features, frames).0;
         let path = log_probs
             .chunks_exact(self.encoder.classes)
             .map(|row| {
@@ -189,7 +211,7 @@ impl Conformer {
         (log_probs, path)
     }
 
-    fn decode_spans(&self, samples: &[f32], hints: &[String], source: PassAudio) -> Vec<TokenSpan> {
+    async fn decode_spans(&self, samples: &[f32], hints: &[String], source: PassAudio) -> Vec<TokenSpan> {
         // Even a constant signal can produce "okay". Check for variation
         // instead of imposing an amplitude cutoff on very quiet speech.
         let mut finite = samples.iter().copied().filter(|s| s.is_finite());
@@ -203,12 +225,12 @@ impl Conformer {
         #[cfg(not(feature = "enhanced-decoding"))]
         let ((log_probs, path), frame_offset) = {
             let _ = (hints, source);
-            (self.infer_path(samples), 0)
+            (self.infer_path(samples).await, 0)
         };
         #[cfg(feature = "enhanced-decoding")]
         let ((log_probs, path), frame_offset) = {
             let (audio, offset) = refine::trim_padding(samples);
-            (self.decode_path(audio, hints, source), offset)
+            (self.decode_path(audio, hints, source).await, offset)
         };
 
         // Compute timings and confidence from the chosen path, including any substitutions.
@@ -240,7 +262,7 @@ impl Conformer {
     /// Recognised word pieces (CTC repeats merged, blanks dropped), from the
     /// whole of `samples` in one pass. For long audio see [`pass_ranges`].
     pub fn pieces(&self, samples: &[f32]) -> Vec<Piece> {
-        self.decode_spans(samples, &[], PassAudio::Original)
+        local(self.decode_spans(samples, &[], PassAudio::Original))
             .into_iter()
             .map(|s| Piece {
                 id: s.id,
@@ -304,11 +326,15 @@ impl Conformer {
     /// Transcribe 16 kHz mono samples with optional single-word vocabulary hints.
     /// Hints are ignored when the enhanced-decoding feature is disabled.
     pub fn transcribe_with_hints(&self, samples: &[f32], hints: &[String]) -> Transcript {
+        local(self.transcribe_async(samples, hints))
+    }
+
+    pub(crate) async fn transcribe_async(&self, samples: &[f32], hints: &[String]) -> Transcript {
         let mut text = String::new();
         let mut words = Vec::new();
         for range in pass_ranges(samples) {
             let offset = range.start as f64 / SAMPLE_RATE as f64;
-            let pass = self.transcribe_pass(&samples[range], hints, PassAudio::Original);
+            let pass = self.decode_pass(&samples[range], hints, PassAudio::Original).await;
             if !pass.text.is_empty() {
                 if !text.is_empty() {
                     text.push(' ');
@@ -335,7 +361,11 @@ impl Conformer {
     }
 
     /// Decode a single pass. Untouched solo speech always uses the original signal.
-    pub(crate) fn transcribe_pass(
+    pub(crate) fn transcribe_pass(&self, samples: &[f32], hints: &[String], source: PassAudio) -> Transcript {
+        local(self.decode_pass(samples, hints, source))
+    }
+
+    async fn decode_pass(
         &self,
         samples: &[f32],
         hints: &[String],
@@ -351,7 +381,7 @@ impl Conformer {
             };
         }
 
-        let spans = self.decode_spans(samples, hints, source);
+        let spans = self.decode_spans(samples, hints, source).await;
         struct RawWord {
             word: String,
             start_frame: usize,

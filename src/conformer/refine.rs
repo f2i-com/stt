@@ -517,7 +517,7 @@ impl Conformer {
         text
     }
 
-    pub(super) fn decode_path(
+    pub(super) async fn decode_path(
         &self,
         samples: &[f32],
         hints: &[String],
@@ -540,9 +540,9 @@ impl Conformer {
         let (mut probs, mut path) =
             if source == PassAudio::Automatic && hints.is_empty() && samples.len() > SHORT_CLIP {
                 let quieter: Vec<_> = audio.iter().map(|s| s * 0.5).collect();
-                self.infer_path(&quieter)
+                self.infer_path(&quieter).await
             } else {
-                self.infer_path(audio)
+                self.infer_path(audio).await
             };
         // Remove one frame to align scores and times with the original PCM.
         // On abrupt starts the CTC spike for the first syllable can fall one
@@ -560,10 +560,10 @@ impl Conformer {
             path,
             hints,
             source,
-        )
+        ).await
     }
 
-    fn refine_path(
+    async fn refine_path(
         &self,
         samples: &[f32],
         mut probs: Vec<f32>,
@@ -586,7 +586,7 @@ impl Conformer {
                 } else {
                     shifted.extend_from_slice(samples);
                 }
-                let (mut second, mut delayed) = self.infer_path(&shifted);
+                let (mut second, mut delayed) = self.infer_path(&shifted).await;
                 let (joint, mut selected) = align_readings(&probs, &second, classes, source);
                 let candidate = self.check_alternatives(&joint, &mut selected, hints);
                 if !candidate.contains(' ')
@@ -631,7 +631,7 @@ impl Conformer {
             {
                 let mut shifted = vec![0.; STRIDE / 2];
                 shifted.extend_from_slice(samples);
-                let (mut alt_probs, mut alt) = self.infer_path(&shifted);
+                let (mut alt_probs, mut alt) = self.infer_path(&shifted).await;
                 // Discard only padding when aligning to the original clock.
                 if alt[original_frames..]
                     .iter()
@@ -708,7 +708,7 @@ impl Conformer {
                 repeated.extend_from_slice(samples);
                 repeated.resize(repeated.len() + gap, 0.);
             }
-            let (mut retry_probs, mut retry) = self.infer_path(&repeated);
+            let (mut retry_probs, mut retry) = self.infer_path(&repeated).await;
             let retry_score = path_score(&retry_probs, &retry, classes) / copies as f32;
             // Drop a leading blank when the shift is closer to a whole
             // output frame. Keep both copies independent at the boundary.
@@ -1159,7 +1159,7 @@ mod tests {
             probs[4 * classes + id("z")] = (1.0 - p).ln();
             probs[4 * classes + id("m")] = p.ln();
             let (_, chosen) =
-                model.refine_path(&[], probs, path.clone(), &[], super::PassAudio::Original);
+                super::super::local(model.refine_path(&[], probs, path.clone(), &[], super::PassAudio::Original));
             assert_eq!(model.path_text(&chosen), expected);
         }
     }
@@ -1185,7 +1185,7 @@ mod tests {
         let model = crate::embedded_conformer().unwrap();
         let clip = crate::decode_wav(include_bytes!("../../tests/data/henry.wav")).unwrap();
         let audio = &clip.samples[85 * 160..126 * 160];
-        let (_, greedy) = model.infer_path(audio);
+        let (_, greedy) = super::super::local(model.infer_path(audio));
         assert_eq!(model.path_text(&greedy), "returned");
         let tr = model.transcribe_detailed(audio);
         assert_eq!(tr.text, "return");

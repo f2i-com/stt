@@ -11,6 +11,8 @@ const els = {
   modeCommandsBtn: $("modeCommandsBtn"),
   micBtn: $("micBtn"),
   sampleBtn: $("sampleBtn"),
+  preferGpu: $("preferGpu"),
+  fileBackend: $("fileBackend"),
   voiceBadge: $("voiceBadge"),
   voiceStatus: $("voiceStatus"),
   autoSpeaker: $("autoSpeaker"),
@@ -52,7 +54,9 @@ const els = {
 
 const STORAGE_KEY = "stt.computer/commands/v1";
 
+const small = new URLSearchParams(location.search).get("model") === "small";
 let stt = null;
+let fileEngine = null;
 let session = null;
 let activeMode = "dictation";
 let teachingLabel = null;
@@ -254,6 +258,7 @@ function updateVoiceControls() {
   const manual = overlapOnly ? "Overlap only" : "Enrolled";
   els.voiceBadge.textContent = automatic ? "Automatic" : active ? manual : "Off";
   els.voiceBadge.classList.toggle("live", active || automatic);
+  updateBackend();
   els.autoSpeaker.disabled = locked;
   els.autoSpeaker.checked = automatic;
   els.recordVoiceBtn.disabled = !cancelRecording && (locked || !canRecord);
@@ -534,6 +539,68 @@ async function playPcmPreview(samples, sampleRate) {
   } catch {}
 }
 
+// The lightweight asynchronous API has no speaker enrollment. Always use
+// the configured STT engine when filtering or listening live.
+function updateBackend() {
+  const filtering = stt?.hasSpeaker || stt?.autoSpeaker;
+  els.fileBackend.classList.remove("live");
+  els.preferGpu.disabled = !stt || filtering || !navigator.gpu;
+  if (!navigator.gpu) els.fileBackend.textContent = "CPU · WebGPU unavailable";
+  else if (filtering) els.fileBackend.textContent = "CPU · voice filter";
+  else if (!els.preferGpu.checked) els.fileBackend.textContent = "CPU";
+  else els.fileBackend.textContent = fileEngine ? "Loading…" : "Auto · CPU fallback";
+  const current = fileEngine;
+  current?.then(engine => {
+    if (current === fileEngine && wantsGpu()) {
+      const accelerated = engine?.backend === "webgpu";
+      els.fileBackend.textContent = accelerated ? "WebGPU" : "CPU · fallback";
+      els.fileBackend.classList.toggle("live", accelerated);
+    }
+  });
+}
+
+function wantsGpu() {
+  return els.preferGpu.checked && !els.preferGpu.disabled;
+}
+
+els.preferGpu.onchange = () => {
+  if (!wantsGpu()) {
+    fileEngine?.then(engine => engine?.dispose());
+    fileEngine = null;
+  }
+  updateBackend();
+};
+
+async function loadFileEngine() {
+  try {
+    const { createRecognizer } = await import("../pkg/webgpu.mjs");
+    const file = small ? "stt-small-webgpu.wasm" : "stt-webgpu.wasm";
+    const response = await fetch(new URL("../pkg/" + file, import.meta.url));
+    if (!response.ok) throw Error("Missing " + file);
+    return await createRecognizer(await response.arrayBuffer(), {
+      onFallback: reason => {
+        log("WAV recognition switched to CPU. " + reason);
+        updateBackend();
+      },
+    });
+  } catch (err) {
+    log("Using CPU. Build the optional WebGPU files first. " + err.message);
+    return null;
+  }
+}
+
+async function transcribeWav(bytes) {
+  if (!wantsGpu()) return stt.transcribe(bytes);
+  fileEngine ??= loadFileEngine();
+  updateBackend();
+  const job = fileEngine;
+  const engine = await job;
+  if (!wantsGpu() || !engine || fileEngine !== job) return stt.transcribe(bytes);
+  const result = await engine.transcribeWav(bytes);
+  updateBackend();
+  return result;
+}
+
 function updateFileStatus(result) {
   updateStatus();
   if (!result.text && (stt.hasSpeaker || stt.autoSpeaker)) {
@@ -552,12 +619,13 @@ els.sampleBtn.onclick = async () => {
     playPcmPreview(decoded.samples, decoded.sampleRate);
 
     const t0 = performance.now();
-    const res = stt.transcribe(wavBytes);
+    const res = await transcribeWav(wavBytes);
     const tookMs = performance.now() - t0;
     appendTranscript(res.text, res.words, res.duration, tookMs);
     log(`sample clip (${res.duration.toFixed(2)}s) transcribed in ${Math.round(tookMs)}ms: "${res.text}"`);
     updateFileStatus(res);
   } catch (err) {
+    els.statusText.textContent = "Could not transcribe the sample. Please try again.";
     log(`sample error: ${err.message}`);
   } finally {
     els.sampleBtn.disabled = voiceBusy;
@@ -569,7 +637,9 @@ async function handleAudioFile(file) {
   els.statusText.textContent = `Transcribing ${file.name}…`;
   try {
     const t0 = performance.now();
-    const res = await stt.transcribeFile(file);
+    const res = wantsGpu() && /\.wav$/i.test(file.name)
+      ? await transcribeWav(new Uint8Array(await file.arrayBuffer()))
+      : await stt.transcribeFile(file);
     const tookMs = performance.now() - t0;
     appendTranscript(res.text, res.words, res.duration, tookMs);
     log(`file "${file.name}" (${res.duration.toFixed(2)}s) transcribed in ${Math.round(tookMs)}ms`);
@@ -671,7 +741,6 @@ els.resetCfgBtn.onclick = async () => {
 // ---- Boot `stt.wasm` ----------------------------------------------------------------------
 drawMeter();
 (async () => {
-  const small = new URLSearchParams(location.search).get("model") === "small";
   const moduleName = small ? "stt-small.wasm" : "stt.wasm";
   try {
     const t0 = performance.now();

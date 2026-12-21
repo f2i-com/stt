@@ -528,7 +528,13 @@ fn events_to_json(events: &[SttEvent]) -> String {
 // Pure C-ABI WebAssembly Host (`stt_*`, zero external imports)
 // ============================================================================
 
+#[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+pub(crate) use abi::gpu;
+
 mod abi {
+    #[cfg(all(feature = "webgpu", target_arch = "wasm32"))]
+    pub(crate) mod gpu;
+
     use super::*;
     use std::cell::RefCell;
 
