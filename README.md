@@ -615,3 +615,9 @@ For a lightweight build without embedded speech weights or language data, run `c
 - `models/speaker_mask.bin`, `models/speaker_contrast.bin` and `models/voice_filter.bin` were trained locally on Google Speech Commands v0.02 training speakers and [Mini LibriSpeech train-clean-5](https://www.openslr.org/31/). See [training instructions and credits](./models/README.md).
 - The [test recordings](./tests/data/README.md) come from LibriSpeech `test-clean` (© Vassil Panayotov, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)).
 - All Rust DSP, Conformer inference, DTW command recognition, and WebAssembly code is original to this project with zero runtime dependencies.
+
+## License
+
+STT is created by [f2i.com](https://f2i.com) and released as open source under the [Apache License 2.0](LICENSE).
+
+The embedded speech model and English word index are third-party works under their own licences: CC BY 4.0 for NVIDIA's model and CC BY 3.0 for the word list. If you share STT or a product that includes it, keep the credits listed above.

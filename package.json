@@ -2,6 +2,7 @@
   "name": "stt",
   "version": "1.2.0",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "STT (stt.computer): self-contained speech recognition & taught voice commands in Rust/WASM.",
   "scripts": {
