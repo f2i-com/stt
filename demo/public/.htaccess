@@ -1,0 +1,69 @@
+Options -Indexes
+ErrorDocument 404 /404.html
+
+<IfModule mod_mime.c>
+  AddType application/wasm .wasm
+  AddType text/javascript .js .mjs
+  AddType application/octet-stream .ttsn
+  AddType image/svg+xml .svg
+  AddType image/webp .webp
+  AddType font/woff2 .woff2
+  AddType text/plain .md
+  # .br means Brotli here, not the Breton language.
+  RemoveLanguage .br
+</IfModule>
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # On stt.computer, one address: no index.html, no www, always https. The microphone only works over https.
+  # Other addresses and subfolders are left alone, so the site can be tried anywhere.
+  RewriteCond %{HTTP_HOST} ^(www\.)?stt\.computer$ [NC]
+  RewriteCond %{THE_REQUEST} \s/+index\.html[\s?]
+  RewriteRule ^ https://stt.computer/ [R=301,L]
+  RewriteCond %{HTTP_HOST} ^(www\.)?stt\.computer$ [NC]
+  RewriteCond %{HTTP_HOST} ^www\. [NC,OR]
+  RewriteCond %{HTTP:X-Forwarded-Proto} ^http$ [NC]
+  RewriteRule ^ https://stt.computer%{REQUEST_URI} [R=301,L,NE]
+
+  # Send the smaller .wasm.br files when the browser can read them.
+  <IfModule mod_headers.c>
+    RewriteCond %{HTTP:Accept-Encoding} \bbr\b
+    RewriteCond %{REQUEST_FILENAME}.br -f
+    RewriteRule ^(pkg/[\w-]+\.wasm|companion/[\w.-]+/tts\.wasm)$ $1.br [L,E=no-gzip:1]
+  </IfModule>
+</IfModule>
+
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css text/javascript application/javascript application/json image/svg+xml application/xml text/xml text/plain
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Always check for a newer copy, so stt.js and stt.wasm stay in step. Unchanged files aren't sent again.
+  Header set Cache-Control "no-cache"
+  <FilesMatch "\.(jpg|png|svg|webp)$">
+    Header set Cache-Control "public, max-age=86400"
+  </FilesMatch>
+  <FilesMatch "\.woff2$">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </FilesMatch>
+  # These folders have a version in their names, so what's inside never changes.
+  <If "%{REQUEST_URI} =~ m#/(speech-demo|companion)/[^/]+/#">
+    Header set Cache-Control "public, max-age=31536000, immutable"
+  </If>
+  <FilesMatch "\.wasm(\.br)?$">
+    Header merge Vary "Accept-Encoding"
+  </FilesMatch>
+  <FilesMatch "\.wasm\.br$">
+    ForceType application/wasm
+    Header set Content-Encoding "br"
+  </FilesMatch>
+
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set Permissions-Policy "microphone=(self), camera=(), geolocation=()"
+  # connect-src 'self' means the browser itself stops this page sending audio anywhere else.
+  # STT needs blob: and 'unsafe-eval' to start its microphone worker from inside the wasm file.
+  Header always set Content-Security-Policy "default-src 'self'; script-src 'self' blob: 'unsafe-eval'; worker-src 'self' blob:; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+</IfModule>

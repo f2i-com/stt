@@ -1,0 +1,58 @@
+{
+  "name": "tts",
+  "repository": "https://github.com/f2i-com/tts",
+  "version": "1.8.0",
+  "tag": "v1.8.0",
+  "license": "Apache-2.0. Pronunciations come from the CMU Pronouncing Dictionary, BSD 2-Clause, in cmudict-license.txt",
+  "modelBytes": 4992206,
+  "files": [
+    {
+      "role": "wasm",
+      "name": "tts.wasm",
+      "local": "pkg/tts.wasm",
+      "url": "https://github.com/f2i-com/tts/releases/download/v1.8.0/tts.wasm",
+      "bytes": 2351039,
+      "sha256": "aacff659f01175f5e2a3f935db72f3236f914bbfe5682db312e23deb995ea39c"
+    },
+    {
+      "role": "sdk",
+      "name": "tts.js",
+      "local": "pkg/tts.js",
+      "url": "https://github.com/f2i-com/tts/releases/download/v1.8.0/tts.js",
+      "bytes": 27531,
+      "sha256": "16bed3ee185803520fe3a12278c44e037a9c1cd56972c1648e41551c47fde049"
+    },
+    {
+      "role": "gpu",
+      "name": "webgpu.mjs",
+      "local": "pkg/webgpu.mjs",
+      "url": "https://github.com/f2i-com/tts/releases/download/v1.8.0/webgpu.mjs",
+      "bytes": 16524,
+      "sha256": "e10f064535a51ab263c35284aafe6a0efe47a17e617d0312b861eef12db910c9"
+    },
+    {
+      "role": "model",
+      "name": "neural.ttsn",
+      "local": "overlays/neural.ttsn",
+      "url": "https://github.com/f2i-com/tts/releases/download/v1.8.0/neural.ttsn",
+      "bytes": 4971230,
+      "sha256": "b546dfe7f3523c9eb7606716baf2943aba286bd056f4014918d100255a603355"
+    },
+    {
+      "role": "notice",
+      "name": "LICENSE.txt",
+      "local": "LICENSE",
+      "url": "https://raw.githubusercontent.com/f2i-com/tts/v1.8.0/LICENSE",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "role": "notice",
+      "name": "cmudict-license.txt",
+      "local": "src/lexicon_common.LICENSE",
+      "url": "https://raw.githubusercontent.com/f2i-com/tts/v1.8.0/src/lexicon_common.LICENSE",
+      "bytes": 1754,
+      "sha256": "bd4ce8e44170a5f9f481310ca85c51de3c4f851a65e679b40e603b143bd3542a"
+    }
+  ]
+}

@@ -40,6 +40,7 @@ jobs:
           npm run test:webgpu
           npm run build:webgpu -- --small
           npm run test:webgpu -- --small
+          npm run test:demo
           npm run build:site
           (cd target/studio && zip -r ../../stt-demo-site.zip .)
 

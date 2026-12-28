@@ -548,7 +548,9 @@ cargo run --release --no-default-features --example transcribe -- --model models
 
 The demo uses the standard model by default. To try the small model after building it, open [the small demo](http://localhost:8081/demo/?model=small). Both share the same SDK. Enabling WebGPU loads a second module on the first WAV transcription.
 
-For a ready-to-host Studio, extract [stt-demo-site.zip](https://github.com/f2i-com/stt/releases/download/v1.2.0/stt-demo-site.zip) into a folder on an HTTPS server. To build it yourself, run `npm run build`, `npm run build:small`, `npm run build:webgpu`, `npm run build:webgpu -- --small`, then `npm run build:site`. Serve `target/studio/` with JavaScript MIME types for `.js` and `.mjs`, and `application/wasm` for `.wasm`.
+For a ready-to-host Studio, extract [stt-demo-site.zip](https://github.com/f2i-com/stt/releases/download/v1.3.0/stt-demo-site.zip) into a folder on an HTTPS server. To build it yourself, run `npm run build`, `npm run build:small`, `npm run build:webgpu`, `npm run build:webgpu -- --small`, then `npm run build:site`. Serve `target/studio/` with JavaScript MIME types for `.js` and `.mjs`, and `application/wasm` for `.wasm`.
+
+That folder is the whole of [stt.computer](https://stt.computer/), and it also works in a subfolder. Its [speech-to-speech demo](https://stt.computer/#speech-to-speech) writes down a sentence and has a [TTS](https://github.com/f2i-com/tts) character read the corrected words, all in the browser. `build:site` needs Node.js 22. The first time, it downloads the TTS release pinned in `tools/tts.lock.json` and checks it. The demo itself is a pinned copy from TTS in `demo/speech-demo`. Change it there, then run `npm run update:speech-demo -- ../tts`. [How it works, and how to test both projects together](demo/speech-demo/README.md).
 
 ```js
 import init, { STT } from "./pkg/stt.js";
@@ -614,6 +616,7 @@ For a lightweight build without embedded speech weights or language data, run `c
 - `models/english_words.bin` is a filtered and hashed index of [david47k's English word list](https://github.com/david47k/top-english-wordlists) based on Google Books Ngrams, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). See [model credits and regeneration instructions](./models/README.md).
 - `models/speaker_mask.bin`, `models/speaker_contrast.bin` and `models/voice_filter.bin` were trained locally on Google Speech Commands v0.02 training speakers and [Mini LibriSpeech train-clean-5](https://www.openslr.org/31/). See [training instructions and credits](./models/README.md).
 - The [test recordings](./tests/data/README.md) come from LibriSpeech `test-clean` (© Vassil Panayotov, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)).
+- The website's speech-to-speech demo uses the engine and voices from [TTS](https://github.com/f2i-com/tts) and characters from [bot.computer](https://github.com/f2i-com/bot), both under the Apache License 2.0. TTS pronunciations come from the CMU Pronouncing Dictionary (BSD 2-Clause). The website's fonts use the SIL Open Font License 1.1. See [all credits](./demo/public/NOTICE.txt).
 - All Rust DSP, Conformer inference, DTW command recognition, and WebAssembly code is original to this project with zero runtime dependencies.
 
 ## License

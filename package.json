@@ -1,6 +1,6 @@
 {
   "name": "stt",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -9,9 +9,11 @@
     "build": "node tools/build_wasm.mjs",
     "build:webgpu": "node tools/build_webgpu.mjs",
     "build:site": "node tools/build_site.mjs",
+    "update:speech-demo": "node tools/update_speech_demo.mjs",
     "test:webgpu": "node tests/webgpu.mjs",
     "build:small": "node tools/build_wasm.mjs --small",
-    "test": "cargo test --release && node tests/smoke.mjs",
+    "test": "cargo test --release && node tests/smoke.mjs && npm run test:demo",
+    "test:demo": "node tools/update_speech_demo.mjs --check && node --test \"demo/speech-demo/tests/*.test.mjs\"",
     "test:small": "cargo test --release --features small-model && node tests/smoke.mjs --small",
     "bench": "cargo run --release --example bench --",
     "demo": "node demo/serve.mjs"

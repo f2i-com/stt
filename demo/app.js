@@ -54,8 +54,12 @@ const els = {
 
 const STORAGE_KEY = "stt.computer/commands/v1";
 
+// The page's speech-to-speech demo and "On this device" panel (speech.js), when it has them.
+const site = globalThis.sttSite ?? null;
+
 const small = new URLSearchParams(location.search).get("model") === "small";
 let stt = null;
+let sdk = null;
 let fileEngine = null;
 let session = null;
 let activeMode = "dictation";
@@ -141,7 +145,8 @@ function pushMeterSample(levelDb, floorDb, speaking) {
 }
 
 // ---- Transcript & Word Timings ------------------------------------------------------------
-function appendTranscript(text, words, duration, tookMs) {
+function appendTranscript(text, words, duration, tookMs, backend = "cpu") {
+  if (tookMs > 0) site?.ran({ inferenceMs: tookMs, audioSeconds: duration, backend, memory: sdk?.exports.memory.buffer.byteLength });
   if (!text) return;
   els.transcript.textContent += (els.transcript.textContent ? " " : "") + text;
   els.transcript.scrollTop = els.transcript.scrollHeight;
@@ -276,6 +281,7 @@ function updateVoiceControls() {
 
 async function recordVoice() {
   els.voiceStatus.textContent = "Waiting for microphone access…";
+  site?.playing();
   preview?.stop();
   const stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
@@ -423,6 +429,7 @@ async function applySliders() {
 async function startMic() {
   if (voiceBusy || els.micBtn.disabled) return;
   els.micBtn.disabled = true;
+  site?.playing();
   updateVoiceControls();
   try {
     session = await stt.listen({
@@ -533,6 +540,7 @@ async function playPcmPreview(samples, sampleRate) {
     src.buffer = buf;
     src.connect(audioCtx.destination);
     if (voiceBusy) return;
+    site?.playing();
     preview?.stop();
     preview = src;
     src.start();
@@ -589,7 +597,10 @@ async function loadFileEngine() {
   }
 }
 
+// Which engine wrote the last WAV down, for the timings.
+let fileRanOn = "cpu";
 async function transcribeWav(bytes) {
+  fileRanOn = "cpu";
   if (!wantsGpu()) return stt.transcribe(bytes);
   fileEngine ??= loadFileEngine();
   updateBackend();
@@ -597,6 +608,7 @@ async function transcribeWav(bytes) {
   const engine = await job;
   if (!wantsGpu() || !engine || fileEngine !== job) return stt.transcribe(bytes);
   const result = await engine.transcribeWav(bytes);
+  fileRanOn = engine.backend === "webgpu" ? "webgpu" : "cpu";
   updateBackend();
   return result;
 }
@@ -621,7 +633,7 @@ els.sampleBtn.onclick = async () => {
     const t0 = performance.now();
     const res = await transcribeWav(wavBytes);
     const tookMs = performance.now() - t0;
-    appendTranscript(res.text, res.words, res.duration, tookMs);
+    appendTranscript(res.text, res.words, res.duration, tookMs, fileRanOn);
     log(`sample clip (${res.duration.toFixed(2)}s) transcribed in ${Math.round(tookMs)}ms: "${res.text}"`);
     updateFileStatus(res);
   } catch (err) {
@@ -636,12 +648,13 @@ async function handleAudioFile(file) {
   if (!file || !stt || voiceBusy) return;
   els.statusText.textContent = `Transcribing ${file.name}…`;
   try {
+    fileRanOn = "cpu";
     const t0 = performance.now();
     const res = wantsGpu() && /\.wav$/i.test(file.name)
       ? await transcribeWav(new Uint8Array(await file.arrayBuffer()))
       : await stt.transcribeFile(file);
     const tookMs = performance.now() - t0;
-    appendTranscript(res.text, res.words, res.duration, tookMs);
+    appendTranscript(res.text, res.words, res.duration, tookMs, fileRanOn);
     log(`file "${file.name}" (${res.duration.toFixed(2)}s) transcribed in ${Math.round(tookMs)}ms`);
     updateFileStatus(res);
   } catch (err) {
@@ -740,15 +753,22 @@ els.resetCfgBtn.onclick = async () => {
 
 // ---- Boot `stt.wasm` ----------------------------------------------------------------------
 drawMeter();
+site?.onQuiet(() => {
+  if (session) stopMic();
+  cancelRecording?.();
+  try { preview?.stop(); } catch {}
+  preview = null;
+});
 (async () => {
   const moduleName = small ? "stt-small.wasm" : "stt.wasm";
   try {
     const t0 = performance.now();
     els.perfBadge.textContent = `Loading ${moduleName}…`;
-    await init(new URL(`../pkg/${moduleName}`, import.meta.url));
+    sdk = await init(new URL(`../pkg/${moduleName}`, import.meta.url));
     stt = new STT();
     stt.warmup();
     const loadMs = Math.round(performance.now() - t0);
+    site?.loaded({ module: sdk.module, file: moduleName, totalMs: performance.now() - t0, memory: sdk.exports.memory.buffer.byteLength });
 
     restoreCommands();
     renderCommands();
@@ -763,6 +783,7 @@ drawMeter();
     log(`${moduleName} loaded & model warmed up in ${loadMs} ms`);
   } catch (err) {
     els.perfBadge.textContent = "Load Failed";
+    site?.failed();
     els.statusText.textContent = `Failed to initialize ${moduleName}: ${err.message}`;
     log(`fatal: ${err.message}`);
   }
