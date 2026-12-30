@@ -438,12 +438,14 @@ impl Analysis {
         similarity(reference, &mean(&hidden))
     }
 
-    // A possible solo window may corroborate a speaker, but only a
-    // confident one can serve as the starting point for a new voice.
-    pub(crate) fn solo_reference(&self) -> Option<(Embedding, VoicePrint, bool)> {
+    // Only a clear solo window may serve as the starting point for a new voice.
+    pub(crate) fn window_reference(
+        &self,
+        accepted: &std::ops::Range<f32>,
+    ) -> Option<(Embedding, VoicePrint, bool)> {
         let net = network();
         let (print, overlap) = net.verifier.apply(&self.magnitude);
-        (overlap < 0.8).then(|| {
+        accepted.contains(&overlap).then(|| {
             (
                 mean(&net.encode_magnitudes(&self.magnitude)),
                 print,

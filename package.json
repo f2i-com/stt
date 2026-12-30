@@ -1,6 +1,6 @@
 {
   "name": "stt",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -16,6 +16,12 @@
     "test:demo": "node tools/update_speech_demo.mjs --check && node --test \"demo/speech-demo/tests/*.test.mjs\"",
     "test:small": "cargo test --release --features small-model && node tests/smoke.mjs --small",
     "bench": "cargo run --release --example bench --",
-    "demo": "node demo/serve.mjs"
+    "demo": "node demo/serve.mjs",
+    "build:nano": "node tools/build_wasm.mjs --nano",
+    "test:nano": "cargo test --release --features australian && node tests/smoke.mjs --nano",
+    "build:large": "node tools/build_wasm.mjs --large",
+    "test:large": "cargo test --release --features australian-mates && node tests/smoke.mjs --large",
+    "build:playground": "npm run build:nano && npm run build:large",
+    "test:site": "node --test tests/playground.mjs"
   }
 }

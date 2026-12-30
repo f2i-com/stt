@@ -1,5 +1,18 @@
 # Test recordings
 
+`address.wav` is a four-second excerpt (1.00 to 5.00 seconds) from Australian
+English clip `en-AU~ADDRESS/response_25.wav` in [MInDS-14](https://huggingface.co/datasets/PolyAI/minds14/tree/40ce77cb32a384e4d50a568e1ec39ac804019d33/en-AU)
+by Gerz et al. (2021), PolyAI, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The excerpt was trimmed, resampled from 8 to 16 kHz mono PCM and transcribed
+by ear (“Hi, how would I go about changing my, um, address?”). It is a
+prompted enquiry selected as a demo after training. It was excluded from
+training and all benchmark scores. Speaker IDs are unknown.
+
+`report.wav` comes from the validation split of [GLOBE](https://huggingface.co/datasets/MushanW/GLOBE/tree/579ae1077cac8fda90fbc880c4146f2e4dcf5f03),
+an enhanced Common Voice subset released under CC0-1.0 by Wang, Song and Jha.
+It is the Australian English development clip `015966-val-03220` ("you'll find
+the results at the tail end of that report"), resampled from 24 to 16 kHz. It is excluded from both fine-tuning and test scoring.
+
 `henry.wav` is utterance `61-70968-0048` of the LibriSpeech test-clean set ("and henry
 might return to england at any moment"), converted from FLAC to 16-bit WAV.
 
@@ -70,6 +83,59 @@ only the target reader's earlier solo clips, taking up to four seconds per
 clip in playback order. The filter gets no sample of the other reader.
 It scores the full final sentence for all 80 trials and for the 37 closest
 partners. Run it with the same `isolation::benchmark::similar` filter above.
+
+### New sentences for the closest pairs
+
+[`closest-replay.tsv`](closest-replay.tsv) repeats 25 of the 37 closest
+ordered pairs with new final sentences. Each row keeps the same target,
+partner and preceding solo clips in the same order as its row in
+`similar.tsv`. Nine pairs have one new mixture and 16 have two, for 41
+mixtures in total. The repeated histories make these trials related.
+
+All 82 final clips are distinct. They exclude the original trial and
+calibration clips, the three bundled WAVs and the recordings used for
+local development. Pairs were selected by duration without using recognition
+results. Both clips last 2 to 15 seconds, and the shorter is at least 90%
+as long as the longer. The two voices have equal RMS over the target span.
+
+With the packaged WASM and converted `test-clean` WAVs, run the unfiltered,
+automatic and enrolled checks separately. Add `--small` for the smaller model.
+
+```sh
+node tools/bench_wasm.mjs --closest-replay
+node tools/bench_wasm.mjs --auto --closest-replay
+node tools/bench_wasm.mjs --enrolled --closest-replay
+```
+
+The unfiltered and automatic checks supply one continuous recording with
+0.8-second pauses between turns. The scorer uses word midpoints to isolate
+the final turn. The enrolled check clears the previous profile, enrols from
+up to four seconds of each earlier target clip and transcribes only the
+final mixture. It never supplies a solo sample of the competing reader.
+This follows the native `similar_enrolled` test. The `--enrolled` option
+also works with `--similar` and `--mixtures`. Run
+`cargo test --lib isolation::benchmark::similar_manifest -- --exact` to
+check the recording IDs, speaker assignments and histories without audio.
+
+### New mixtures for similar voices
+
+[`transfer.tsv`](transfer.tsv) contains 48 additional equal-RMS mixtures.
+Each competitor ranked among the five most similar of 19 same-sex readers
+on the original calibration clips. The shorter final clip lasts at least
+90% as long as the longer one. There are 16 trials each with two, three
+and four earlier target turns, plus one earlier turn by the other reader.
+
+The manifest was fixed before scoring. All 288 clip IDs within it are
+distinct. The 96 final clips are absent from the 120, 80 and 41 recording
+manifests and speaker calibration. These are new combinations of speech
+from familiar readers. The audio was available for solo evaluation, and
+some clips served as earlier context in other experiments. The score
+measures transfer to new mixtures, with no claim about new speakers.
+
+```sh
+node tools/bench_wasm.mjs --auto --transfer
+node tools/bench_wasm.mjs --auto --transfer --small
+```
 
 ## Transfer to CMU ARCTIC
 

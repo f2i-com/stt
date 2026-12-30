@@ -65,7 +65,8 @@ pub struct SttConfig {
     /// Brief pause duration used once `soft_max_ms` is reached, in milliseconds.
     pub soft_hang_ms: f32,
     /// Level above the floor that triggers onset, in dB. In dictation and both
-    /// modes, varying voiced sounds can start up to 7 dB lower, above release_db.
+    /// modes, varying voiced sounds can start up to 7 dB lower (9 dB
+    /// in steady background noise), always above release_db.
     pub onset_db: f32,
     /// Pause threshold above the background in dB. In dictation and both modes,
     /// varying voiced sounds can continue up to 4 dB lower, retaining at least
@@ -133,6 +134,12 @@ impl SttConfig {
         if (self.soft_max_ms - prev_defaults.soft_max_ms).abs() < 1e-4 {
             self.soft_max_ms = next_defaults.soft_max_ms;
         }
+        if (self.soft_hang_ms - prev_defaults.soft_hang_ms).abs() < 1e-4 {
+            self.soft_hang_ms = next_defaults.soft_hang_ms;
+        }
+        if (self.release_db - prev_defaults.release_db).abs() < 1e-4 {
+            self.release_db = next_defaults.release_db;
+        }
         if (self.min_level_db - prev_defaults.min_level_db).abs() < 1e-4 {
             self.min_level_db = next_defaults.min_level_db;
         }
@@ -152,13 +159,14 @@ impl SttConfig {
         self.pre_roll_ms = clamp_f32(self.pre_roll_ms, 300.0, 0.0, 3_000.0);
         self.max_ms = clamp_f32(self.max_ms, 20_000.0, 500.0, 120_000.0);
         self.soft_max_ms = clamp_f32(self.soft_max_ms, 8_000.0, 500.0, self.max_ms);
-        self.soft_hang_ms = clamp_f32(self.soft_hang_ms, 150.0, 30.0, self.hang_ms);
+        let defaults = Self::detection_defaults(self.mode);
+        self.soft_hang_ms = clamp_f32(self.soft_hang_ms, defaults.soft_hang_ms, 30.0, self.hang_ms);
         self.onset_db = clamp_f32(self.onset_db, 15.0, 2.0, 60.0);
-        self.release_db = clamp_f32(self.release_db, 8.0, 0.5, self.onset_db);
+        self.release_db = clamp_f32(self.release_db, defaults.release_db, 0.5, self.onset_db);
         self.drop_db = clamp_f32(self.drop_db, 35.0, 3.0, 80.0);
         self.min_level_db = clamp_f32(
             self.min_level_db,
-            Self::detection_defaults(self.mode).min_level_db,
+            defaults.min_level_db,
             -100.0,
             -5.0,
         );

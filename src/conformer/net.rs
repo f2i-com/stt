@@ -12,7 +12,7 @@ const LAYER_NORM_EPS: f32 = 1e-5;
 const KERNEL: usize = 31;
 
 #[inline]
-fn dot(a: &[f32], b: &[f32]) -> f32 {
+pub(super) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let n = a.len().min(b.len());
     let (a, b) = (&a[..n], &b[..n]);
     let mut acc = [0.0f32; 16];
@@ -35,7 +35,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
 }
 
 #[inline]
-fn sigmoid(x: f32) -> f32 {
+pub(super) fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }
 
@@ -59,6 +59,11 @@ impl Linear {
     /// `x` holds `n` vectors of `cols`; returns `n` vectors of `rows`.
     pub(super) fn apply(&self, x: &[f32], n: usize) -> Vec<f32> {
         let mut y = vec![0.0f32; n * self.rows];
+        self.apply_into(x, n, &mut y);
+        y
+    }
+
+    fn apply_into(&self, x: &[f32], n: usize, y: &mut [f32]) {
         for t in 0..n {
             let input = &x[t * self.cols..(t + 1) * self.cols];
             let out = &mut y[t * self.rows..(t + 1) * self.rows];
@@ -66,7 +71,6 @@ impl Linear {
                 *o = self.b[r] + dot(&self.w[r * self.cols..(r + 1) * self.cols], input);
             }
         }
-        y
     }
 }
 
@@ -184,7 +188,12 @@ impl Encoder {
 
     pub fn load(weights: &mut Weights, d: usize, heads: usize, classes: usize) -> Result<Encoder, String> {
         let channels = d;
-        let ff = 4 * d;
+        // Validate the width before sizing any matrices. All projections
+        // in all blocks are then checked against the same width.
+        let ff = weights.feed_forward_width().unwrap_or(4 * d);
+        if ff != 4 * d && !(d == 176 && (705..=1408).contains(&ff)) {
+            return Err("unsupported feed-forward width".into());
+        }
         let freq_after = N_MELS / 4;
         let layers = weights.layer_count();
         if layers == 0 {
@@ -274,55 +283,62 @@ impl Encoder {
         let (t1, f1) = (half(frames), half(N_MELS));
         let (t2, f2) = (half(t1), half(f1));
 
-        // First convolution: one input channel. Output is stored [time][freq][channel].
-        let mut a = vec![0.0f32; t1 * f1 * c];
+        // The second convolution only needs three rows of the first at a time.
+        // Include a zero column on each side so each frequency window is contiguous.
+        let stride = (f1 + 2) * c;
+        let mut a = vec![0.0f32; 3 * stride];
         let mut patch = [0.0f32; 9];
-        for ti in 0..t1 {
-            for fi in 0..f1 {
-                for kh in 0..3 {
-                    for kw in 0..3 {
-                        let (tt, ff) = ((2 * ti + kh) as isize - 1, (2 * fi + kw) as isize - 1);
-                        patch[kh * 3 + kw] = if tt >= 0 && (tt as usize) < frames && ff >= 0 && (ff as usize) < N_MELS {
-                            features[tt as usize * N_MELS + ff as usize]
-                        } else {
-                            0.0
-                        };
-                    }
+        let mut patches = vec![0.0f32; f2 * 9 * c];
+        let mut b = vec![0.0f32; f2 * c];
+        let mut output = vec![0.0f32; t2 * self.d];
+        for t in 0..t2 {
+            // Stride two reuses the last row. At t=0 this is the zero padding.
+            a.copy_within(2 * stride.., 0);
+            for k in 0..2 {
+                let ti = 2 * t + k;
+                let row = &mut a[(k + 1) * stride + c..(k + 2) * stride - c];
+                if ti >= t1 {
+                    row.fill(0.0);
+                    continue;
                 }
-                let out = &mut a[(ti * f1 + fi) * c..(ti * f1 + fi + 1) * c];
-                for (ch, o) in out.iter_mut().enumerate() {
-                    let w = &self.conv0_w[ch * 9..ch * 9 + 9];
-                    let mut acc = self.conv0_b[ch];
-                    for k in 0..9 {
-                        acc += w[k] * patch[k];
-                    }
-                    *o = acc.max(0.0);
-                }
-            }
-        }
-
-        // Second convolution: gather each 3×3×channels patch, then one matrix product.
-        let mut patches = vec![0.0f32; t2 * f2 * 9 * c];
-        for ti in 0..t2 {
-            for fi in 0..f2 {
-                let dst = &mut patches[(ti * f2 + fi) * 9 * c..(ti * f2 + fi + 1) * 9 * c];
-                for kh in 0..3 {
-                    for kw in 0..3 {
-                        let (tt, ff) = ((2 * ti + kh) as isize - 1, (2 * fi + kw) as isize - 1);
-                        if tt >= 0 && (tt as usize) < t1 && ff >= 0 && (ff as usize) < f1 {
-                            let src = (tt as usize * f1 + ff as usize) * c;
-                            dst[(kh * 3 + kw) * c..(kh * 3 + kw + 1) * c].copy_from_slice(&a[src..src + c]);
+                for fi in 0..f1 {
+                    for kh in 0..3 {
+                        for kw in 0..3 {
+                            let (tt, ff) = ((2 * ti + kh) as isize - 1, (2 * fi + kw) as isize - 1);
+                            patch[kh * 3 + kw] = if tt >= 0 && (tt as usize) < frames && ff >= 0 && (ff as usize) < N_MELS {
+                                features[tt as usize * N_MELS + ff as usize]
+                            } else {
+                                0.0
+                            };
                         }
                     }
+                    let out = &mut row[fi * c..(fi + 1) * c];
+                    for (ch, o) in out.iter_mut().enumerate() {
+                        let w = &self.conv0_w[ch * 9..ch * 9 + 9];
+                        let mut acc = self.conv0_b[ch];
+                        for k in 0..9 {
+                            acc += w[k] * patch[k];
+                        }
+                        *o = acc.max(0.0);
+                    }
                 }
             }
+
+            // Gather [kernel time][kernel frequency][channel] in weight order.
+            for fi in 0..f2 {
+                for kh in 0..3 {
+                    let src = kh * stride + 2 * fi * c;
+                    let dst = (fi * 3 + kh) * 3 * c;
+                    patches[dst..dst + 3 * c].copy_from_slice(&a[src..src + 3 * c]);
+                }
+            }
+            self.conv1.apply_into(&patches, f2, &mut b);
+            for v in &mut b {
+                *v = v.max(0.0);
+            }
+            self.sub_out.apply_into(&b, 1, &mut output[t * self.d..(t + 1) * self.d]);
         }
-        let mut b = self.conv1.apply(&patches, t2 * f2);
-        for v in b.iter_mut() {
-            *v = v.max(0.0);
-        }
-        // `b` is [time][freq][channel]: each frame is already the linear layer's input.
-        self.sub_out.apply(&b, t2)
+        output
     }
 
     /// Sinusoidal encodings of the relative positions `t-1, t-2, …, -(t-1)`.
@@ -443,5 +459,62 @@ impl Encoder {
             }
         }
         b.att_out.apply(&context, t)
+    }
+}
+
+#[cfg(all(test, feature = "embedded-model"))]
+mod tests {
+    use super::*;
+
+    // Full-clip reference. Materialise every 3×3 window independently so
+    // the check also covers stride boundaries and padding in the last row.
+    fn windows(input: &[f32], width: usize, channels: usize) -> Vec<f32> {
+        let height = input.len() / (width * channels);
+        let mut patches = Vec::new();
+        for t in (0..height).step_by(2) {
+            for f in (0..width).step_by(2) {
+                for y in t..t + 3 {
+                    for x in f..f + 3 {
+                        if (1..=height).contains(&y) && (1..=width).contains(&x) {
+                            let start = ((y - 1) * width + x - 1) * channels;
+                            patches.extend_from_slice(&input[start..start + channels]);
+                        } else {
+                            patches.resize(patches.len() + channels, 0.0);
+                        }
+                    }
+                }
+            }
+        }
+        patches
+    }
+
+    #[test]
+    fn rolling_subsample_matches_full_clip() {
+        let model = crate::embedded_conformer().unwrap();
+        let net = &model.encoder;
+        for frames in [1, 2, 3, 4, 9, 10, 11, 12] {
+            let input: Vec<_> = (0..frames * N_MELS)
+                .map(|i| ((i * 643 % 173) as f32 - 86.0) / 32.0)
+                .collect();
+            let mut first = Vec::new();
+            for patch in windows(&input, N_MELS, 1).chunks_exact(9) {
+                for (w, &bias) in net.conv0_w.chunks_exact(9).zip(&net.conv0_b) {
+                    let value = w.iter().zip(patch).fold(bias, |acc, (w, p)| acc + w * p);
+                    first.push(value.max(0.0));
+                }
+            }
+            let t = Encoder::output_frames(frames);
+            let patches = windows(&first, N_MELS / 2, net.channels);
+            let mut second = net.conv1.apply(&patches, t * (N_MELS / 4));
+            for v in &mut second {
+                *v = v.max(0.0);
+            }
+            let expected = net.sub_out.apply(&second, t);
+            let actual = net.subsample(&input, frames);
+            assert_eq!(actual.len(), expected.len());
+            for (i, (a, b)) in actual.iter().zip(expected).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "frames={frames}, index={i}");
+            }
+        }
     }
 }

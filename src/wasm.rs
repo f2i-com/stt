@@ -11,7 +11,7 @@ use crate::conformer::{Transcript, WordTiming, SAMPLE_RATE};
 use crate::{CommandMatch, Phrase, SttEvent, HAS_EMBEDDED_MODEL, STT};
 
 /// Complete JavaScript `STT` SDK embedded directly inside `stt.wasm`.
-pub const EMBEDDED_JS_GLUE: &str = include_str!("glue.js");
+pub const EMBEDDED_JS_GLUE: &str = include_str!(concat!(env!("OUT_DIR"), "/glue.js"));
 
 const SENTINEL_NAN: &str = "__STT_NAN__";
 const SENTINEL_POS_INF: &str = "__STT_POS_INF__";

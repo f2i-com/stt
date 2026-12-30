@@ -3,6 +3,11 @@
 
 use super::{Conformer, PassAudio, SAMPLE_RATE};
 
+#[cfg(feature = "context-model")]
+mod beam;
+#[cfg(all(feature = "context-model", feature = "australian"))]
+mod prior;
+
 const STRIDE: usize = SAMPLE_RATE as usize / 25;
 const SHORT_CLIP: usize = 3 * SAMPLE_RATE as usize / 2;
 
@@ -74,8 +79,96 @@ pub(super) fn search_fingerprint([a, b, c, d]: [u8; 4]) -> Option<usize> {
     )
 }
 
+// The spelling and context tables mostly cover written English. Preserve
+// conversational readings the acoustic decoder actually found, even when
+// a book spelling (e.g. "serve" for "servo") is more frequent.
+pub(super) fn conversational(word: &str) -> bool {
+    // The standard build also protects the rest of the Studio's colloquial
+    // vocabulary when the acoustic pass already produced it without hints.
+    if cfg!(feature = "australian-mates")
+        && matches!(
+            word,
+            "heaps" | "thongs" | "cheers" | "yarn" | "blimey" | "crikey" | "reckoned"
+        )
+    {
+        return true;
+    }
+    cfg!(feature = "australian")
+        && matches!(
+            word,
+            "um" | "uh"
+                | "ah"
+                | "er"
+                | "hm"
+                | "hmm"
+                | "mhm"
+                | "mm"
+                | "yeah"
+                | "nah"
+                | "yep"
+                | "yup"
+                | "ya"
+                | "youse"
+                | "dunno"
+                | "kinda"
+                | "sorta"
+                | "gotta"
+                | "gonna"
+                | "wanna"
+                | "g'day"
+                | "arvo"
+                | "arvos"
+                | "avo"
+                | "aussie"
+                | "aussies"
+                | "bloke"
+                | "blokes"
+                | "billy"
+                | "barbie"
+                | "brekkie"
+                | "bikkie"
+                | "bikkies"
+                | "chippy"
+                | "chockers"
+                | "cuppa"
+                | "dinkum"
+                | "esky"
+                | "footy"
+                | "mate"
+                | "mates"
+                | "mozzie"
+                | "mozzies"
+                | "rego"
+                | "reckon"
+                | "reckons"
+                | "servo"
+                | "servos"
+                | "smoko"
+                | "snags"
+                | "sparky"
+                | "sunnies"
+                | "swag"
+                | "tradie"
+                | "tradies"
+                | "tucker"
+                | "ute"
+                | "utes"
+                | "woolies"
+        )
+}
+
+// Back a close, acoustically supported local spelling against an unknown
+// spelling. Don't change ordinary words or infer speech from text alone.
+fn local_spelling(old: &str, new: &str) -> bool {
+    conversational(new)
+        && new.len() >= 4
+        && old.len().abs_diff(new.len()) <= 2
+        && old.as_bytes().first() == new.as_bytes().first()
+        && uncertain_spelling(old)
+}
+
 fn known(word: &str) -> bool {
-    search_fingerprint(fingerprint(word)).is_some()
+    conversational(word) || search_fingerprint(fingerprint(word)).is_some()
 }
 
 fn uncertain_spelling(word: &str) -> bool {
@@ -178,7 +271,9 @@ fn hinted(hints: &[String], word: &str) -> bool {
 }
 
 pub(super) fn negation(word: &str) -> bool {
-    matches!(word, "no" | "not" | "never" | "cannot") || word.ends_with("n't")
+    matches!(word, "no" | "not" | "never" | "cannot")
+        || (cfg!(feature = "australian") && word == "nah")
+        || word.ends_with("n't")
 }
 
 // A close acoustic alternative can replace one word or repair a boundary.
@@ -197,14 +292,23 @@ fn improves(before: &str, after: &str, hints: &[String], gap: f32, paired: bool)
             if !paired && hinted(hints, b) {
                 return true;
             }
+            if gap <= 3.5 && before.contains(' ') && local_spelling(a, b) {
+                return true;
+            }
             if (paired && b.len() == 1) || !uncertain_spelling(a) || !known(b) {
                 return false;
             }
             // For weaker acoustic evidence, require agreement from both
             // dictionaries. Never extend the budget on isolated commands.
             #[cfg(feature = "context-model")]
-            if gap > 2.0 && gap <= 3.0 && before.contains(' ') {
-                return super::context::supports_spelling(a, b);
+            if gap > 2.0 && before.contains(' ') {
+                // For the weakest alternatives require matching ends and
+                // nearly equal lengths, so a short prefix cannot win.
+                let interior = a.as_bytes().first() == b.as_bytes().first()
+                    && a.as_bytes().last() == b.as_bytes().last()
+                    && a.len().abs_diff(b.len()) <= 1;
+                return (gap <= 3.0 || (gap <= 4.0 && interior))
+                    && super::context::supports_spelling(a, b);
             }
             return gap <= 2.0;
         }
@@ -243,6 +347,8 @@ fn improves(before: &str, after: &str, hints: &[String], gap: f32, paired: bool)
         if let Some(rest) = b.strip_prefix(a) {
             return gap <= 1.3
                 && !negation(rest)
+                && !conversational(a)
+                && !conversational(rest)
                 && known(b)
                 && !hinted(hints, rest)
                 && (uncertain_spelling(a) || uncertain_spelling(rest))
@@ -279,6 +385,51 @@ fn faster_word(samples: &[f32], percent: usize) -> Vec<f32> {
     output
 }
 
+// Test two slight rate changes only when the first two paths disagree.
+// The extra reads vote but never supply words, confidence or timestamps.
+#[cfg(feature = "australian-mates")]
+fn rate_check(samples: &[f32], pct: usize) -> Vec<f32> {
+    (0..samples.len() * pct / 100)
+        .map(|i| {
+            let k = 100 * i;
+            let j = k / pct;
+            let frac = (k % pct) as f32 / pct as f32;
+            samples[j] + frac * (samples[(j + 1).min(samples.len() - 1)] - samples[j])
+        })
+        .collect()
+}
+
+#[cfg(feature = "australian-mates")]
+fn consensus(joint: &str, raw: &str, delayed: &str, slow: &str, fast: &str) -> usize {
+    fn distance(a: &str, b: &str) -> usize {
+        let mut row: Vec<_> = (0..=b.split_whitespace().count()).collect();
+        for x in a.split_whitespace() {
+            let mut prev = row[0];
+            row[0] += 1;
+            for (j, y) in b.split_whitespace().enumerate() {
+                let old = row[j + 1];
+                row[j + 1] = (prev + usize::from(x != y)).min(1 + old.min(row[j]));
+                prev = old;
+            }
+        }
+        *row.last().unwrap()
+    }
+    let cost = |s| {
+        [raw, delayed, slow, fast]
+            .iter()
+            .map(|v| distance(s, v))
+            .sum::<usize>()
+    };
+    let (a, b, c) = (cost(joint), cost(raw), cost(delayed));
+    if b < a && b < c {
+        1
+    } else if c < a && c < b {
+        2
+    } else {
+        0
+    }
+}
+
 // The joint alignment can splice two different word-piece spellings into
 // a word neither pass heard. Prefer an actual reading only if it repairs a
 // short span, keeping both sides and any negations intact.
@@ -300,19 +451,53 @@ fn repairs_spelling(joint: &str, reading: &str) -> bool {
     (1..=2).contains(&old.len())
         && (1..=2).contains(&new.len())
         && old.iter().any(|s| uncertain_spelling(s))
+        && !old.iter().any(|s| conversational(s))
         && new.iter().all(|s| known(s))
         && !old.iter().chain(new).any(|s| negation(s))
 }
 
-// A phrase can contain only familiar words and still be uncertain.
-// On standard unmasked speech, budget an extra alignment only when
-// the CTC path loses over a quarter of a log unit per word.
-fn needs_alignment(text: &str, hints: &[String], source: PassAudio, score: f32) -> bool {
+// An independent reading has acoustic support of its own. Only let
+// context break this tie when the audio has not been masked.
+#[cfg(feature = "context-model")]
+fn context_prefers_reading(
+    joint: &str,
+    reading: &str,
+    hints: &[String],
+    source: PassAudio,
+) -> bool {
+    source == PassAudio::Original && super::context::prefers(joint, reading, hints, 0.0)
+}
+
+// A single uncertain word start can be hidden by the average over a
+// long sentence. Inspect the original acoustic path, before corrections
+// can introduce a lower-probability token.
+fn weak_word_start(probs: &[f32], path: &[usize], vocab: &[String]) -> bool {
+    probs
+        .chunks_exact(vocab.len() + 1)
+        .zip(path)
+        .any(|(row, &id)| {
+            row[id] < -0.5
+                && vocab
+                    .get(id)
+                    .is_some_and(|piece| piece.starts_with(super::WORD_START))
+        })
+}
+
+// For standard unmasked phrases, retry a weak word start or an average
+// CTC path loss above a quarter of a log unit per word.
+fn needs_alignment(
+    text: &str,
+    hints: &[String],
+    source: PassAudio,
+    score: f32,
+    weak_start: bool,
+) -> bool {
     score < -0.5
         && hints.is_empty()
         && text.contains(' ')
         && (cfg!(feature = "small-model")
             || source != PassAudio::Original
+            || weak_start
             || score < -0.25 * text.split_whitespace().count() as f32)
 }
 
@@ -337,12 +522,41 @@ fn align_readings(
                 continue;
             };
             let mut token = blank;
-            let background = row[blank] + other[blank];
+            // A weak syllable can lose to two blank peaks. Calibrate only
+            // the joint decision on original speech, retaining the measured
+            // frame scores for confidence and the old thresholds on masks.
+            let adjustment =
+                if cfg!(feature = "australian-mates") && source == PassAudio::Original {
+                    0.7
+                } else {
+                    0.
+                };
+            let background = row[blank] + other[blank] - adjustment;
             let mut value = background;
             for k in 0..blank {
-                if row[k] + other[k] > value {
+                let mut combined = row[k] + other[k];
+                // The compact model can mistake faint separation residue
+                // for a word. When either pass prefers blank, require an
+                // extra log unit of evidence from the other reading.
+                if cfg!(feature = "small-model")
+                    && source == PassAudio::Automatic
+                    && (row[k] < row[blank] || other[k] < other[blank])
+                {
+                    combined -= 1.;
+                }
+                // Both readings can favour a token over blank while
+                // disagreeing with stronger alternatives. Require a wider
+                // margin when neither supports it well, or when the
+                // full-level retry gives it very little probability.
+                if !cfg!(feature = "small-model")
+                    && source == PassAudio::Automatic
+                    && ((row[k] < -1. && other[k] < -1.) || other[k] < -2.)
+                {
+                    combined -= 1.5;
+                }
+                if combined > value {
                     token = k;
-                    value = row[k] + other[k];
+                    value = combined;
                 }
             }
             // Residual speech can move a token one extra frame. Only allow
@@ -396,17 +610,27 @@ fn steady_level(samples: &[f32]) -> bool {
     if samples.len() < 75 * hop || samples.len() > SHORT_CLIP {
         return false;
     }
+    let mut smooth = false;
     let mut powers: Vec<_> = samples
         .windows(3 * hop)
         .step_by(hop)
         .map(|frame| {
             let mean = frame.iter().sum::<f32>() / frame.len() as f32;
-            frame.iter().map(|s| (s - mean).powi(2)).sum::<f32>()
+            let power = frame.iter().map(|s| (s - mean).powi(2)).sum::<f32>();
+            // A smooth interval can be a vowel. Compare first differences
+            // with AC power so a quiet voice gets the same protection.
+            if !smooth {
+                let difference = frame.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum::<f32>();
+                smooth = difference < 0.2 * power;
+            }
+            power
         })
         .collect();
     powers.sort_unstable_by(f32::total_cmp);
-    // Less than 8 dB between the 10th and 95th percentiles.
-    powers[powers.len() * 95 / 100] < 6.3 * powers[powers.len() / 10]
+    // Allow 12 dB of variation in rough background noise. Keep the
+    // original 8 dB limit if even one 30 ms interval looks voiced.
+    let ratio = if smooth { 6.3 } else { 16.0 };
+    powers[powers.len() * 95 / 100] < ratio * powers[powers.len() / 10]
 }
 
 impl Conformer {
@@ -424,18 +648,96 @@ impl Conformer {
         self.text_from_ids(self.tokens(path))
     }
 
-    // Rank close frame substitutions by acoustic cost. A hint or corroborated
-    // spelling may use three log units (~5% of the best probability).
-    // The decoder still needs to produce the spelling from its own tokens.
+    // A repeated label emits once. If two adjacent blanks share the same
+    // runner-up, compare all three ways to emit it against two blanks.
+    fn recover_continuations(&self, probs: &[f32], path: &mut [usize], text: &mut String) {
+        let blank = self.vocab.len();
+        let classes = blank + 1;
+        let best = |row: &[f32]| {
+            let mut max = 0;
+            for i in 1..blank {
+                if row[i] > row[max] {
+                    max = i;
+                }
+            }
+            max
+        };
+        for i in 1..path.len() {
+            if path[i - 1] != blank || path[i] != blank {
+                continue;
+            }
+            let a = &probs[(i - 1) * classes..i * classes];
+            let b = &probs[i * classes..(i + 1) * classes];
+            // If both blanks together have more than half the mass,
+            // no alternative can win.
+            if a[blank] + b[blank] > -std::f32::consts::LN_2 {
+                continue;
+            }
+            let id = best(a);
+            if self.vocab[id] == "<unk>"
+                || best(b) != id
+                || self.vocab[id].contains(super::WORD_START)
+                || (i > 1 && path[i - 2] == id)
+                || path.get(i + 1) == Some(&id)
+            {
+                continue;
+            }
+            let left = (a[id] - a[blank]).exp();
+            let right = (b[id] - b[blank]).exp();
+            // Require at least 20% more support, and keep the stronger frame
+            // so the token's time still refers to a real observation.
+            if left > 1. || right > 1. || left + right + left * right <= 1.2 {
+                continue;
+            }
+            // A standalone boundary is a real token. A suffix after it
+            // would start a new word, as would a suffix in leading silence.
+            let previous = path[..i - 1].iter().rev().find_map(|&k| self.vocab.get(k));
+            if previous.is_none_or(|token| token == "<unk>" || token.ends_with(super::WORD_START)) {
+                continue;
+            }
+            let at = if left > right { i - 1 } else { i };
+            path[at] = id;
+            let next = self.path_text(path);
+            // Don't turn a missing suffix into a dangling hyphen or
+            // an apostrophe in the middle of an ordinary spelling.
+            if text
+                .split_whitespace()
+                .zip(next.split_whitespace())
+                .all(|(a, b)| {
+                    a == b
+                        || (!negation(a)
+                            && !negation(b)
+                            && !conversational(a)
+                            && !b.ends_with('-')
+                            && b.split_once('\'').is_none_or(|(_, tail)| {
+                                matches!(tail, "s" | "d" | "m" | "ve" | "ll" | "re")
+                                    || local_spelling(a, b)
+                            }))
+                })
+            {
+                *text = next;
+            } else {
+                path[at] = blank;
+            }
+        }
+    }
+
+    // Rank close frame substitutions by acoustic cost. Reserve the widest
+    // search for internal spelling repairs backed by both dictionaries.
     fn check_alternatives(&self, probs: &[f32], path: &mut [usize], hints: &[String]) -> String {
         let mut text = self.path_text(path);
+        if hints.is_empty() && text.contains(' ') {
+            self.recover_continuations(probs, path, &mut text);
+        }
         let context = cfg!(feature = "context-model") && text.contains(' ');
         let uncertain = text.split_whitespace().any(uncertain_spelling);
         if text.is_empty() || (!context && hints.is_empty() && !uncertain) {
             return text;
         }
-        let limit = if !hints.is_empty() || (context && uncertain) {
+        let limit = if !hints.is_empty() {
             3.0
+        } else if context && uncertain {
+            4.0
         } else {
             2.0
         };
@@ -445,7 +747,7 @@ impl Conformer {
             .zip(path.iter())
             .enumerate()
         {
-            if !(-2.5..=-0.04).contains(&row[best]) {
+            if !(-2.5..=-0.01).contains(&row[best]) {
                 continue;
             }
             for (id, &p) in row.iter().enumerate() {
@@ -537,13 +839,13 @@ impl Conformer {
         // A quieter reading keeps faint mask residue near the log-mel
         // floor. Use it first with an inferred voice, where the competing
         // voice can leak through. For enrolled voices use it on retry.
-        let (mut probs, mut path) =
-            if source == PassAudio::Automatic && hints.is_empty() && samples.len() > SHORT_CLIP {
-                let quieter: Vec<_> = audio.iter().map(|s| s * 0.5).collect();
-                self.infer_path(&quieter).await
-            } else {
-                self.infer_path(audio).await
-            };
+        let (mut probs, mut path) = if source == PassAudio::Automatic && samples.len() > SHORT_CLIP
+        {
+            let quieter: Vec<_> = audio.iter().map(|s| s * 0.5).collect();
+            self.infer_path(&quieter).await
+        } else {
+            self.infer_path(audio).await
+        };
         // Remove one frame to align scores and times with the original PCM.
         // On abrupt starts the CTC spike for the first syllable can fall one
         // frame early. Keep it at time zero when followed by a spare blank.
@@ -560,7 +862,8 @@ impl Conformer {
             path,
             hints,
             source,
-        ).await
+        )
+        .await
     }
 
     async fn refine_path(
@@ -574,12 +877,42 @@ impl Conformer {
         let classes = self.encoder.classes;
         let mut score = path_score(&probs, &path, classes);
         let original_frames = path.len();
-        let mut text = self.check_alternatives(&probs, &mut path, hints);
+        let weak_start = !cfg!(feature = "small-model")
+            && source == PassAudio::Original
+            && samples.len() > SHORT_CLIP
+            && weak_word_start(&probs, &path, &self.vocab);
+        // Probe the original path before the English model can rewrite a name.
+        // If no hint survived or won a close alternative, discard the trial
+        // entirely. Unrelated hints must not disable normal phrase decoding.
+        let mut hinted_text = None;
+        if !hints.is_empty() {
+            let mut trial = path.clone();
+            let text = self.check_alternatives(&probs, &mut trial, hints);
+            if text.split_whitespace().any(|w| hinted(hints, w)) {
+                path = trial;
+                hinted_text = Some(text);
+            }
+        }
+        let phrase_hints = if hinted_text.is_some() { hints } else { &[] };
+        let read = |scores: &[f32], ids: &mut [usize]| {
+            // For automatic separation, search only after reconciling
+            // the two levels. Either alone can favour the other voice.
+            #[cfg(feature = "context-model")]
+            if source == PassAudio::Original
+                && phrase_hints.is_empty()
+                && samples.len() > SHORT_CLIP
+            {
+                self.search_phrase(scores, ids, false);
+            }
+            self.check_alternatives(scores, ids, phrase_hints)
+        };
+        let mut text = hinted_text.unwrap_or_else(|| read(&probs, &mut path));
 
         // A 20 ms shift gives ambiguous word pieces a second alignment
         // within the encoder's 40 ms stride.
         if samples.len() > SHORT_CLIP {
-            if needs_alignment(&text, hints, source, score) {
+            let hints = phrase_hints;
+            if needs_alignment(&text, hints, source, score, weak_start) {
                 let mut shifted = vec![0.; STRIDE / 2];
                 if source == PassAudio::Enrolled {
                     shifted.extend(samples.iter().map(|s| s * 0.5));
@@ -588,7 +921,11 @@ impl Conformer {
                 }
                 let (mut second, mut delayed) = self.infer_path(&shifted).await;
                 let (joint, mut selected) = align_readings(&probs, &second, classes, source);
-                let candidate = self.check_alternatives(&joint, &mut selected, hints);
+                #[cfg(feature = "context-model")]
+                if source == PassAudio::Automatic {
+                    self.search_phrase(&joint, &mut selected, true);
+                }
+                let candidate = read(&joint, &mut selected);
                 if !candidate.contains(' ')
                     || !text
                         .split_whitespace()
@@ -598,20 +935,55 @@ impl Conformer {
                     return (probs, path);
                 }
                 let uncertain = candidate.split_whitespace().any(uncertain_spelling);
-                if uncertain && repairs_spelling(&candidate, &text) {
+                let better = |reading: &str| {
+                    #[cfg(feature = "context-model")]
+                    if context_prefers_reading(&candidate, reading, hints, source) {
+                        return true;
+                    }
+                    uncertain && repairs_spelling(&candidate, reading)
+                };
+                if better(&text) {
                     return (probs, path);
                 }
                 // A unanimous pair of independent readings outranks a
                 // conflicting merge. Keep the path that supplied the words
                 // so confidence and timing still describe the same audio.
-                if uncertain || candidate != text {
-                    let other = self.check_alternatives(&second, &mut delayed, hints);
-                    if other == text {
+                let verify = uncertain || candidate != text;
+                if verify || (cfg!(feature = "context-model") && source == PassAudio::Original) {
+                    let other = read(&second, &mut delayed);
+                    if verify && other == text {
                         return (probs, path);
                     }
-                    if uncertain
+                    #[cfg(feature = "australian-mates")]
+                    if source == PassAudio::Original
+                        && text != other
                         && other.contains(' ')
-                        && repairs_spelling(&candidate, &other)
+                        && delayed[original_frames..]
+                            .iter()
+                            .all(|&id| id == self.vocab.len())
+                        && other
+                            .split_whitespace()
+                            .filter(|w| negation(w))
+                            .eq(text.split_whitespace().filter(|w| negation(w)))
+                    {
+                        let (s1, mut p1) = self.infer_path(&rate_check(samples, 105)).await;
+                        let (s2, mut p2) = self.infer_path(&rate_check(samples, 95)).await;
+                        let slow = read(&s1, &mut p1);
+                        let fast = read(&s2, &mut p2);
+                        if slow.contains(' ') && fast.contains(' ') {
+                            match consensus(&candidate, &text, &other, &slow, &fast) {
+                                1 => return (probs, path),
+                                2 => {
+                                    delayed.truncate(original_frames);
+                                    second.truncate(original_frames * classes);
+                                    return (second, delayed);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if other.contains(' ')
+                        && better(&other)
                         && delayed[original_frames..]
                             .iter()
                             .all(|&id| id == self.vocab.len())
@@ -641,7 +1013,7 @@ impl Conformer {
                     alt_probs.truncate(original_frames * classes);
                     let gap = score - path_score(&alt_probs, &alt, classes);
                     if gap <= 1.5 {
-                        let candidate = self.check_alternatives(&alt_probs, &mut alt, hints);
+                        let candidate = read(&alt_probs, &mut alt);
                         if improves(&text, &candidate, hints, gap, true) {
                             return (alt_probs, alt);
                         }
@@ -653,7 +1025,11 @@ impl Conformer {
 
         // Only retry uncertain isolated words. Never generate speech from an
         // empty result or shorten a phrase to one word.
-        if text.split_whitespace().count() != 1 || hinted(hints, &text) || score >= -0.1 {
+        if text.split_whitespace().count() != 1
+            || hinted(hints, &text)
+            || conversational(&text)
+            || score >= -0.1
+        {
             return (probs, path);
         }
 
@@ -766,6 +1142,66 @@ impl Conformer {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "australian-mates")]
+    #[test]
+    fn rate_changes_can_decide_a_tie_but_cannot_supply_a_new_reading() {
+        let merged = "went to the shops";
+        let first = "went to the shop";
+        let second = "went to the ship";
+        assert_eq!(consensus(merged, first, second, first, first), 1);
+        assert_eq!(consensus(merged, first, second, second, second), 2);
+        assert_eq!(consensus(merged, first, second, first, second), 0);
+        assert_eq!(
+            consensus(merged, first, second, "gone home", "gone home"),
+            0
+        );
+        assert_eq!(
+            consensus("ah yep", "yeah um yep", "um yep", "um yep", "um yep"),
+            2
+        );
+        for pct in [95, 105] {
+            assert!(rate_check(&[], pct).is_empty());
+            let output = rate_check(&[0.5; 1000], pct);
+            assert_eq!(output.len(), 10 * pct);
+            assert!(output.iter().all(|&s| s == 0.5));
+        }
+    }
+
+    #[cfg(feature = "australian")]
+    #[test]
+    fn spoken_forms_survive_dictionary_repairs() {
+        for word in [
+            "um", "uh", "g'day", "dunno", "brekkie", "servo", "arvo", "mozzies",
+        ] {
+            assert!(known(word));
+            assert!(!improves(
+                &format!("say {word}"),
+                "say hello",
+                &[],
+                0.0,
+                false
+            ));
+        }
+        assert!(negation("nah"));
+        assert!(!improves("yeah nah mate", "yeah now mate", &[], 0.0, false));
+        assert!(!repairs_spelling("um xqzz", "umbrella"));
+        assert!(improves("this arvvo", "this arvo", &[], 0.5, false));
+        assert!(improves("gday mate", "g'day mate", &[], 2.5, false));
+        assert!(!improves("good day mate", "g'day mate", &[], 0.1, false));
+        assert!(!improves("can you serve", "can you servo", &[], 0.1, false));
+        assert!(!improves("this arvvo", "this arvo", &[], 3.6, false));
+    }
+
+    #[cfg(feature = "australian-mates")]
+    #[test]
+    fn standard_preserves_informal_australian_words() {
+        for word in [
+            "heaps", "footy", "thongs", "cheers", "yarn", "blimey", "crikey",
+        ] {
+            assert!(conversational(word));
+        }
+    }
+
     #[cfg(feature = "small-model")]
     #[test]
     fn rate_retry_keeps_the_original_clock() {
@@ -793,6 +1229,52 @@ mod tests {
         assert!(!repairs_spelling("i never swm", "i often swim"));
     }
 
+    #[cfg(feature = "context-model")]
+    #[test]
+    fn only_unmasked_readings_can_break_a_tie_on_context() {
+        let joint = "i want two see";
+        let reading = "i want to see";
+        let prefer = |source| context_prefers_reading(joint, reading, &[], source);
+        assert!(prefer(PassAudio::Original));
+        assert!(!prefer(PassAudio::Automatic));
+        assert!(!prefer(PassAudio::Enrolled));
+    }
+
+    #[test]
+    fn compact_automatic_alignment_requires_more_support_for_a_disputed_peak() {
+        let first = [-0.2, -1.7];
+        let disputed = [-1.3, -0.3];
+        for source in [PassAudio::Original, PassAudio::Enrolled] {
+            assert_eq!(align_readings(&first, &disputed, 2, source).1, [0]);
+        }
+        let automatic = PassAudio::Automatic;
+        assert_eq!(
+            align_readings(&first, &disputed, 2, automatic).1,
+            [usize::from(cfg!(feature = "small-model"))]
+        );
+        let strong = [0., -4.];
+        assert_eq!(align_readings(&strong, &disputed, 2, automatic).1, [0]);
+        let weak = [-0.64, -0.74];
+        assert_eq!(align_readings(&weak, &weak, 2, automatic).1, [0]);
+    }
+
+    #[test]
+    fn standard_automatic_alignment_checks_support_beyond_the_blank() {
+        // Two uncertain peaks beat blank by a total of 1.2 log units.
+        let weak = [-1.1, -1.25, -1.72, -1.7];
+        let auto = PassAudio::Automatic;
+        let expected = if cfg!(feature = "small-model") { 0 } else { 3 };
+        assert_eq!(align_readings(&weak, &weak, 4, auto).1, [expected]);
+        for source in [PassAudio::Original, PassAudio::Enrolled] {
+            assert_eq!(align_readings(&weak, &weak, 4, source).1, [0]);
+        }
+        let first = [0., -5.];
+        let retry = [-3.9, -0.02];
+        let expected = usize::from(!cfg!(feature = "small-model"));
+        assert_eq!(align_readings(&first, &retry, 2, auto).1, [expected]);
+        assert_eq!(align_readings(&first, &first, 2, auto).1, [0]);
+    }
+
     #[test]
     fn automatic_alignment_recovers_a_displaced_peak() {
         let first = [-9., 0., -0.1, -4., -9., 0.];
@@ -815,11 +1297,37 @@ mod tests {
     }
 
     #[test]
+    fn uncertain_word_starts_can_trigger_a_second_alignment() {
+        let vocab = vec!["▁he".to_owned(), "re".to_owned()];
+        let start = [0.55f32, 0.40, 0.05].map(f32::ln);
+        let continuation = [0.40f32, 0.55, 0.05].map(f32::ln);
+        let blank = [0.40f32, 0.05, 0.55].map(f32::ln);
+        let strong = [0.90f32, 0.05, 0.05].map(f32::ln);
+        assert!(weak_word_start(&start, &[0], &vocab));
+        assert!(!weak_word_start(&continuation, &[1], &vocab));
+        assert!(!weak_word_start(&blank, &[2], &vocab));
+        assert!(!weak_word_start(&strong, &[0], &vocab));
+        assert!(needs_alignment(
+            "we could go now or later",
+            &[],
+            PassAudio::Original,
+            -1.1,
+            true
+        ));
+    }
+
+    #[test]
     fn alignment_budget_scales_with_phrase_length() {
         let text = "we could go now";
-        assert!(needs_alignment(text, &[], PassAudio::Original, -1.1));
+        assert!(needs_alignment(text, &[], PassAudio::Original, -1.1, false));
         assert_eq!(
-            needs_alignment("we could go now or later", &[], PassAudio::Original, -1.1),
+            needs_alignment(
+                "we could go now or later",
+                &[],
+                PassAudio::Original,
+                -1.1,
+                false
+            ),
             cfg!(feature = "small-model")
         );
         for source in [
@@ -827,12 +1335,12 @@ mod tests {
             PassAudio::Automatic,
             PassAudio::Enrolled,
         ] {
-            assert!(!needs_alignment("go", &[], source, -3.0));
-            assert!(!needs_alignment(text, &["go".into()], source, -3.0));
-            assert!(!needs_alignment(text, &[], source, -0.5));
+            assert!(!needs_alignment("go", &[], source, -3.0, true));
+            assert!(!needs_alignment(text, &["go".into()], source, -3.0, true));
+            assert!(!needs_alignment(text, &[], source, -0.5, true));
         }
         for source in [PassAudio::Automatic, PassAudio::Enrolled] {
-            assert!(needs_alignment(text, &[], source, -0.6));
+            assert!(needs_alignment(text, &[], source, -0.6, false));
         }
     }
 
@@ -858,9 +1366,21 @@ mod tests {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             *s = (state >> 8) as f32 / 8_388_608. - 1.;
         }
+        // A 3x change in amplitude is between 8 and 12 dB. Smoothing
+        // the same noise simulates a lower-frequency signal.
+        let mut varying = noise.clone();
+        for s in &mut varying[8000..] {
+            *s *= 3.;
+        }
+        let smooth: Vec<f32> = varying
+            .windows(24)
+            .map(|w| w.iter().sum::<f32>() / 24.)
+            .collect();
         for gain in [0.0001, 0.2] {
             let scale = |samples: &[f32]| samples.iter().map(|s| s * gain).collect::<Vec<_>>();
             assert!(steady_level(&scale(&noise)));
+            assert!(steady_level(&scale(&varying)));
+            assert!(!steady_level(&scale(&smooth)));
             assert!(!steady_level(&scale(&speech.samples[..noise.len()])));
             assert!(!steady_level(&scale(&noise[..6000])));
         }
@@ -1012,6 +1532,103 @@ mod tests {
 
     #[cfg(feature = "embedded-model")]
     #[test]
+    fn shared_runner_up_can_complete_a_word_across_two_blanks() {
+        let model = crate::embedded_conformer().unwrap();
+        let id = |s: &str| model.vocab().iter().position(|word| word == s).unwrap();
+        let (he, know, s) = (id("▁he"), id("▁know"), id("s"));
+        let classes = model.encoder.classes;
+        let blank = classes - 1;
+        let observations = |prefix: &[usize], suffix: &[usize], frames: [(usize, f32); 2]| {
+            let mut path = prefix.to_vec();
+            path.extend([blank, blank]);
+            path.extend_from_slice(suffix);
+            let mut probs = vec![f32::NEG_INFINITY; path.len() * classes];
+            for (row, &token) in probs.chunks_exact_mut(classes).zip(&path) {
+                row[token] = 0.;
+            }
+            for (row, (piece, q)) in probs
+                .chunks_exact_mut(classes)
+                .skip(prefix.len())
+                .zip(frames)
+            {
+                row[blank] = (1. - q).ln();
+                row[piece] = q.ln();
+            }
+            (probs, path)
+        };
+        let decode = |prefix: &[usize], piece: usize, p: f32, hints: &[String]| {
+            let (probs, mut path) = observations(prefix, &[], [(piece, p - 0.01), (piece, p)]);
+            (model.check_alternatives(&probs, &mut path, hints), path)
+        };
+        // Check the acoustic rule independently. The English context model
+        // can also change "he know" to "he knows" using just one frame.
+        let check = |prefix: &[usize], suffix: &[usize], frames| {
+            let (probs, mut path) = observations(prefix, suffix, frames);
+            let mut text = model.path_text(&path);
+            model.recover_continuations(&probs, &mut path, &mut text);
+            (text, path)
+        };
+        let strong = [(s, 0.36), (s, 0.35)];
+        assert_eq!(check(&[], &[he, know], strong).0, "he know");
+        assert_eq!(check(&[he, know], &[s], strong).0, "he knows");
+        assert_eq!(
+            check(&[he, know], &[], strong),
+            ("he knows".into(), vec![he, know, s, blank])
+        );
+        assert_eq!(
+            check(&[he, know], &[], [(s, 0.36), (id("w"), 0.35)]).0,
+            "he know"
+        );
+        assert_eq!(
+            decode(&[he, know], s, 0.36, &[]),
+            ("he knows".into(), vec![he, know, blank, s])
+        );
+        // Two frames at 1/3 each favor a suffix jointly, even though the
+        // chosen frame favors blank by ln(2). That negative gap must not
+        // let weak context erase the recovered plural.
+        let (probs, mut path) = observations(&[id("▁my"), id("▁day")], &[], [(s, 1. / 3.); 2]);
+        assert_eq!(model.check_alternatives(&probs, &mut path, &[]), "my days");
+        assert_eq!(path[3], s);
+        assert_eq!(decode(&[he, know], s, 0.30, &[]).0, "he know");
+        assert_eq!(decode(&[he, know], he, 0.36, &[]).0, "he know");
+        assert_eq!(decode(&[he, know], s, 0.36, &["know".into()]).0, "he know");
+        // The phrase decoder must still recover the suffix with an unrelated
+        // vocabulary, while keeping a word that the caller asked to protect.
+        let refine = |hints: &[String]| {
+            let (probs, path) = observations(&[id("▁my"), id("▁day")], &[], [(s, 1. / 3.); 2]);
+            super::super::local(model.refine_path(&[], probs, path, hints, PassAudio::Original)).1
+        };
+        assert_eq!(refine(&["unrelated".into()]), refine(&[]));
+        assert_eq!(model.path_text(&refine(&[])), "my days");
+        assert_eq!(model.path_text(&refine(&["Day".into()])), "my day");
+        assert_eq!(model.path_text(&refine(&["Days".into()])), "my days");
+        assert_eq!(decode(&[know], s, 0.36, &[]).0, "know");
+        assert_eq!(decode(&[], s, 0.36, &[]).0, "");
+        assert_eq!(decode(&[he, know], id("-"), 0.36, &[]).0, "he know");
+        assert_eq!(decode(&[he, know], id("'"), 0.36, &[]).0, "he know");
+        assert_eq!(decode(&[he, know, id("▁")], s, 0.36, &[]).0, "he know");
+        assert_eq!(decode(&[he, know, s], s, 0.36, &[]).0, "he knows");
+        assert_eq!(decode(&[he, id("▁no")], id("w"), 0.36, &[]).0, "he no");
+    }
+
+    #[cfg(feature = "embedded-model")]
+    #[test]
+    fn unrelated_hints_preserve_the_entire_reading_and_clock() {
+        let model = crate::embedded_conformer().unwrap();
+        let clip = crate::decode_wav(include_bytes!("../../tests/data/henry.wav")).unwrap();
+        let hints = ["unrelated".into()];
+        for source in [
+            PassAudio::Original,
+            PassAudio::Enrolled,
+            PassAudio::Automatic,
+        ] {
+            let read = |words: &[String]| model.transcribe_pass(&clip.samples, words, source);
+            assert_eq!(read(&hints), read(&[]));
+        }
+    }
+
+    #[cfg(feature = "embedded-model")]
+    #[test]
     fn repeated_tokens_can_follow_hints_within_one_budget() {
         let model = crate::embedded_conformer().unwrap();
         let id = |s: &str| model.vocab().iter().position(|word| word == s).unwrap();
@@ -1094,6 +1711,21 @@ mod tests {
         assert_eq!(model.path_text(&path), "i want to see");
     }
 
+    #[cfg(feature = "context-model")]
+    #[test]
+    fn weaker_spelling_evidence_must_preserve_the_word_edges() {
+        let before = "a boook";
+        let after = "a book";
+        assert!(improves(before, after, &[], 3.8, false));
+        assert!(!improves(before, after, &[], 4.1, false));
+        assert!(!improves("boook", "book", &[], 3.8, false));
+        assert!(!improves("a zoook", after, &[], 3.8, false));
+        assert!(!improves("a boooz", after, &[], 3.8, false));
+        assert!(!improves("a boooook", after, &[], 3.8, false));
+        assert!(!improves(before, after, &["Boook".into()], 3.8, false));
+        assert!(!improves("i cannnot", "i cannot", &[], 3.8, false));
+    }
+
     #[test]
     fn only_repairs_one_unfamiliar_spelling() {
         assert!(improves_spelling("a beattitude today", "a beatitude today"));
@@ -1158,8 +1790,13 @@ mod tests {
             }
             probs[4 * classes + id("z")] = (1.0 - p).ln();
             probs[4 * classes + id("m")] = p.ln();
-            let (_, chosen) =
-                super::super::local(model.refine_path(&[], probs, path.clone(), &[], super::PassAudio::Original));
+            let (_, chosen) = super::super::local(model.refine_path(
+                &[],
+                probs,
+                path.clone(),
+                &[],
+                super::PassAudio::Original,
+            ));
             assert_eq!(model.path_text(&chosen), expected);
         }
     }
@@ -1186,7 +1823,14 @@ mod tests {
         let clip = crate::decode_wav(include_bytes!("../../tests/data/henry.wav")).unwrap();
         let audio = &clip.samples[85 * 160..126 * 160];
         let (_, greedy) = super::super::local(model.infer_path(audio));
-        assert_eq!(model.path_text(&greedy), "returned");
+        // The wider encoder recognises this inflection on the first pass.
+        // Other builds still exercise the isolated-word retry.
+        let initial = if cfg!(feature = "australian-mates") {
+            "return"
+        } else {
+            "returned"
+        };
+        assert_eq!(model.path_text(&greedy), initial);
         let tr = model.transcribe_detailed(audio);
         assert_eq!(tr.text, "return");
         assert_eq!(tr.text, model.transcribe(audio));

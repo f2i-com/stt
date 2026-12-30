@@ -221,6 +221,11 @@ impl Weights {
         Ok(tensor)
     }
 
+    /// The number of hidden units is stored in the first projection bias.
+    pub fn feed_forward_width(&self) -> Option<usize> {
+        self.tensors.get("l0.ff1.l1.b").map(Vec::len)
+    }
+
     /// Number of layers present (`l0.`, `l1.`, ...).
     pub fn layer_count(&self) -> usize {
         (0..).take_while(|i| self.tensors.contains_key(&format!("l{i}.out.norm.w"))).count()

@@ -51,6 +51,10 @@ pub(crate) async fn dispatch(features: Vec<f32>, positions: Vec<f32>, len: usize
 
 #[no_mangle]
 pub extern "C" fn stt_gpu_weights() -> i32 {
+    // The optional WebGPU shader assumes exactly 4*d feed-forward units.
+    if cfg!(feature = "australian-mates") {
+        return HOST.with_borrow_mut(|h| h.set_err("Australian Standard uses WASM SIMD"));
+    }
     HOST.with_borrow_mut(|h| match embedded_conformer() {
         Ok(model) => {
             h.out_bytes.clear();

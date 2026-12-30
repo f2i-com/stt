@@ -36,11 +36,15 @@ pub fn dictation_segmenter() -> SegmenterConfig {
         // gate below quiet room tone so the detector can still estimate it.
         min_level_db: -78.0,
         silence_db: -100.0,
+        // Keep a quieter continuation in the same phrase without lowering
+        // the onset threshold. A 150 ms dip after 8 s often splits a word
+        // in background noise and forces the next syllable to retrigger.
+        release_db: 6.0,
         hang_ms: 600.0,
         pre_roll_ms: 300.0,
         max_ms: 20_000.0,
         soft_max_ms: 8_000.0,
-        soft_hang_ms: 150.0,
+        soft_hang_ms: 300.0,
         ..Default::default()
     }
 }

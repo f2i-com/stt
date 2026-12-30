@@ -2,7 +2,7 @@
 // speech model, DTW command matcher, and JS `STT` SDK embedded directly inside `stt.wasm`)
 // plus the optional ES module loader `pkg/stt.js` and TypeScript declarations `pkg/stt.d.ts`.
 //
-//   node tools/build_wasm.mjs [--small]
+//   node tools/build_wasm.mjs [--small | --nano | --large]
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,13 +12,18 @@ import zlib from "node:zlib";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const targetDir = path.resolve(root, process.env.CARGO_TARGET_DIR || "target");
 const pkgDir = path.join(root, "pkg");
-const small = process.argv.includes("--small");
-const moduleFile = small ? "stt-small.wasm" : "stt.wasm";
+const edition = ["large", "nano"].find(id => process.argv.includes("--" + id));
+if (process.argv.slice(2).some(flag => !["--nano", "--large", "--small"].includes(flag)) || process.argv.length > 3) {
+  throw new Error("Choose at most one build flag (--small, --nano or --large)");
+}
+const small = !!edition || process.argv.includes("--small");
+const sizeLimit = edition === "nano" ? 10_000_000 : edition ? 20_000_000 : 10 * 1024 * 1024;
+const moduleFile = edition ? `stt-${edition}.wasm` : small ? "stt-small.wasm" : "stt.wasm";
 fs.mkdirSync(pkgDir, { recursive: true });
 
 console.log("[stt] Compiling Rust -> wasm32-unknown-unknown (release, +simd128)...");
 const build = ["build", "--target-dir", targetDir, "--target", "wasm32-unknown-unknown", "--release", "--lib"];
-if (small) build.push("--features", "small-model");
+if (small) build.push("--features", edition === "large" ? "australian-mates" : edition === "nano" ? "australian" : "small-model");
 // The shared resumable decoder costs a few extra KiB. For the CPU-only
 // small bundle keep vectorization while avoiding the extra code expansion
 // of -O3, which would otherwise force the slow size-only fallback below.
@@ -47,7 +52,9 @@ const runWasmOpt = (args) =>
 
 const optProbe = runWasmOpt(["--version"]);
 if (optProbe.status === 0) {
-  const level = small ? "-Os" : "-O3";
+  // Keep Rust's speed-optimised SIMD kernels in the small build. Binaryen's
+  // strongest size pass saves enough space to avoid the slower Rust fallback.
+  const level = small ? "-Oz" : "-O3";
   console.log(`[stt] Optimizing pkg/${moduleFile} with wasm-opt ${level} --enable-simd...`);
   const optRes = runWasmOpt([
     level,
@@ -68,20 +75,20 @@ if (optProbe.status === 0) {
 }
 
 // Rust's size setting also works on systems without a compatible wasm-opt.
-if (small && fs.statSync(outWasmPath).size >= 10 * 1024 * 1024) {
-  console.log("[stt] Rebuilding with Rust size optimizations to fit below 10 MiB...");
+if (small && fs.statSync(outWasmPath).size >= sizeLimit) {
+  console.log(`[stt] Rebuilding with Rust size optimizations to fit below ${sizeLimit} bytes...`);
   execFileSync("cargo", build, {
     cwd: root,
     stdio: "inherit",
-    env: { ...process.env, CARGO_PROFILE_RELEASE_OPT_LEVEL: "s" },
+    env: { ...process.env, CARGO_PROFILE_RELEASE_OPT_LEVEL: "z" },
   });
   fs.copyFileSync(rawWasmPath, outWasmPath);
 }
 
 // Verify zero external imports & embedded JS glue inside stt.wasm!
 const wasmBytes = fs.readFileSync(outWasmPath);
-if (small && wasmBytes.length >= 10 * 1024 * 1024) {
-  throw new Error(`Small speech module exceeds size budget (${wasmBytes.length} bytes)`);
+if (small && wasmBytes.length >= sizeLimit) {
+  throw new Error(`${moduleFile} must be below ${sizeLimit} bytes (got ${wasmBytes.length})`);
 }
 const wasmMod = new WebAssembly.Module(wasmBytes);
 const imports = WebAssembly.Module.imports(wasmMod);
@@ -335,11 +342,11 @@ export interface SttOptions {
   maxMs?: number;
   /** Length in ms after which a brief pause (\`softHangMs\`) splits a long phrase (default 8000). */
   softMaxMs?: number;
-  /** Brief pause duration in ms once \`softMaxMs\` is reached (default 150). */
+  /** Brief pause in ms after \`softMaxMs\` (300 for dictation/both, 150 for commands). */
   softHangMs?: number;
-  /** Onset above the room floor in dB (default 15). In dictation/both, varying voiced sounds can start up to 7 dB lower, above releaseDb. */
+  /** Onset above the room floor in dB (default 15). In dictation/both, varying voiced sounds can start up to 7 dB lower (9 dB in steady background noise), above releaseDb. */
   onsetDb?: number;
-  /** dB above tracked room floor below which speech counts as paused (default 8). */
+  /** Pause threshold above room floor in dB (6 for dictation/both, 8 for commands). */
   releaseDb?: number;
   /** dB drop below phrase peak that also counts as paused (default 35). */
   dropDb?: number;
@@ -617,6 +624,7 @@ fs.writeFileSync(
       types: "stt.d.ts",
       files: [
         "stt.wasm", "stt.wasm.br", "stt-small.wasm", "stt-small.wasm.br", "stt.js", "stt.d.ts",
+        "stt-nano.wasm", "stt-nano.wasm.br", "stt-large.wasm", "stt-large.wasm.br",
         "stt-webgpu.wasm", "stt-small-webgpu.wasm", "webgpu.mjs", "webgpu.d.mts",
       ],
     },

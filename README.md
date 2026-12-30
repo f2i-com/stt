@@ -1,24 +1,34 @@
-# STT (`stt.computer`)
+# STT · English speech recognition in the browser
 
-**STT** is an English speech-to-text and taught voice-command engine written in pure Rust and compiled to a **single self-contained WebAssembly file (`stt.wasm`)**. Sister project to [**TTS** (`tts.computer`)](https://github.com/f2i-com/tts).
+[Try Large](https://stt.computer/?model=large#studio) · [Try Nano](https://stt.computer/?model=nano#studio) · [Download a build](https://github.com/f2i-com/stt/releases) · [Compare accuracy](docs/playground.md)
 
-Microphone streams, `.wav` / `.mp3` / `.webm` files, or `Float32Array` PCM go in — English transcripts with word-level timestamps & confidences, or matched voice commands, come out. **Zero servers, zero external WASM imports, and zero runtime dependencies.**
+STT transcribes live speech and audio files on your device. Each model comes in a single WebAssembly file with its JavaScript SDK and no external WASM imports. You can also teach custom voice commands and combine them with dictation.
 
-- **Single-file `stt.wasm`** (11.39 MiB raw, 10.88 MiB with Brotli) with **0 external WASM imports**. The optional [small build](#choosing-a-build) is **just under 10 MiB raw, 9.49 MiB with Brotli**. Both include the 13M-parameter Conformer-CTC, English spelling and context models, voice filter, noise suppression, DTW command matcher and JavaScript `STT` SDK.
-- **Optional voice filter** can follow a recurring speaker automatically or use a voice you enrol. The three speaker networks take 362 KB combined. Audio stays on the device.
-- **3.29% word error rate** on LibriSpeech `test-clean` using the default decoder in the [native benchmark](#conformer-dictation-accuracy), with **word-level start/end timestamps and CTC confidence scores**
-- **[Optional WebGPU transcription](docs/webgpu.md)** runs the Conformer encoder on compatible hardware, with automatic CPU fallback for WAV and PCM recordings. Build the standalone browser or Node.js module with `npm run build:webgpu`.
+**Version 1.4.0** adds two English models trained with Australian speech. Large is the playground default. Nano uses about half the download. Both run on the CPU and use the same API.
+
+| Playground model | WASM | Raw size | Brotli | File WER | Streaming WER |
+|---|---|---:|---:|---:|---:|
+| [Nano](https://stt.computer/?model=nano#studio) | `stt-nano.wasm` | 9.92 MB | 9.48 MB | 11.54% | 11.91% |
+| [Large](https://stt.computer/?model=large#studio) | `stt-large.wasm` | 19.23 MB | 18.51 MB | **10.85%** | **11.21%** |
+
+Lower word error rate (WER) is better. These results include repetitions and fillers across 19,808 words from ten unscripted Australian customer service role-plays. The [benchmark guide](docs/playground.md) explains the test, limitations and how to score your own recording. Sizes use decimal MB for the complete recognition module. Working memory and optional speech synthesis are separate.
+
+The original [Standard and Small builds](#choosing-a-build) remain available. An SDK call to `init()` without an argument still loads `stt.wasm` (Standard).
+
+- **Voice filtering** can follow a recurring speaker or a voice you enrol. The three speaker networks take about 361 KB combined.
+- **Word timings and confidence scores** are available with each transcript.
+- **[Optional WebGPU transcription](docs/webgpu.md)** accelerates WAV and PCM inputs on supported devices with Standard and Small. The microphone uses the CPU.
 - **128-bit WASM SIMD** and an inline Web Worker for `stt.listen()` keep microphone inference off the browser's main thread.
-- **Taught voice commands + Hybrid mode** (`stt.teach()`, `stt.teachNext()`, `mode: "both"`) — enroll custom spoken commands in 1–3 examples via Dynamic Time Warping (**96.4%** digit accuracy, **93.9%** consumer microphone command accuracy) with zero neural network, or combine live commands and dictation simultaneously
-- **Seamless companion to [`TTS`](https://github.com/f2i-com/tts)** — `stt.transcribe()` accepts RIFF `.wav` bytes, `Float32Array`, Web Audio `AudioBuffer`, browser `File`/`Blob`, or `{ samples, sampleRate }` objects returned directly by `TTS`
+- **Voice commands and Hybrid mode** use dynamic time warping to match spoken commands from one to three examples. Use `stt.teach()` or `stt.teachNext()` to register a command and `mode: "both"` to combine commands with dictation.
+- **[TTS integration](https://github.com/f2i-com/tts)** lets you pass the `{ samples, sampleRate }` returned by `TTS.speak()` directly to `stt.transcribe()`. Use `stt.transcribeFile()` for a browser `File` or `Blob`.
 
 ---
 
-## Quick Start: Embed `stt.wasm` Anywhere
+## Quick start
 
-### Option 1: Single `.wasm` File Only (Zero `.js` Files, Zero `.bin` Files!)
+### Single WebAssembly file
 
-Download **`stt.wasm`** from [Releases](https://github.com/f2i-com/stt/releases) and drop it next to any HTML file. Because `stt.wasm` has **zero external imports**, embeds the speech model, and carries its own JavaScript SDK internally (`stt_glue_ptr` / `stt_glue_len`), 4 lines load the complete `STT` engine:
+Download `stt-large.wasm` or `stt-nano.wasm` from [Releases](https://github.com/f2i-com/stt/releases) and put it next to your HTML file. Serve the folder over HTTPS or localhost with the MIME type `application/wasm`. This example runs the SDK embedded in the module, so use it only with a trusted build.
 
 ```html
 <!doctype html>
@@ -26,15 +36,14 @@ Download **`stt.wasm`** from [Releases](https://github.com/f2i-com/stt/releases)
 <p id="transcript"></p>
 
 <script type="module">
-  // Load ONLY stt.wasm — the model and complete JavaScript `STT` SDK live inside the WASM!
-  async function loadSTT(url = "./stt.wasm") {
+  async function loadSTT(url) {
     const { module, instance: { exports: w } } = await WebAssembly.instantiateStreaming(fetch(url));
     return Function("wasm", "wasmModule", new TextDecoder().decode(
       new Uint8Array(w.memory.buffer, w.stt_glue_ptr(), w.stt_glue_len())
     ))(w, module);
   }
 
-  const { STT } = await loadSTT("./stt.wasm");
+  const { STT } = await loadSTT("./stt-large.wasm");
   const stt = new STT();
 
   document.getElementById("mic").onclick = async () => {
@@ -45,14 +54,14 @@ Download **`stt.wasm`** from [Releases](https://github.com/f2i-com/stt/releases)
 </script>
 ```
 
-### Option 2: ES Module Loader (`stt.js` + `stt.wasm`)
+### JavaScript module loader
 
-If you use a bundler (Vite, Webpack, Rollup) or strict CSP (`script-src 'self'`), import `stt.js`:
+The external SDK avoids evaluating the embedded JavaScript. Pass the URL of the model you want to use.
 
 ```js
 import init, { STT, decodeWav } from "./stt.js";
 
-await init(); // fetches ./stt.wasm (or pass a custom URL / Uint8Array)
+await init(new URL("./stt-nano.wasm", import.meta.url));
 
 const stt = new STT();
 const mic = await stt.listen({
@@ -60,7 +69,7 @@ const mic = await stt.listen({
 });
 ```
 
-### Option 3: Node.js / Bun / Deno
+### Node.js, Bun or Deno
 
 ```js
 import fs from "node:fs";
@@ -73,7 +82,7 @@ const result = stt.transcribe(fs.readFileSync("./speech.wav"));
 console.log(result.text, result.words);
 ```
 
-*(Or without `stt.js` in Node: `const { module, instance: { exports: w } } = await WebAssembly.instantiate(fs.readFileSync("./stt.wasm"));` and unpack `stt_glue_ptr` / `stt_glue_len` identically to Option 1.)*
+The single-file example also works in Node.js. Replace `WebAssembly.instantiateStreaming(fetch(url))` with `WebAssembly.instantiate(fs.readFileSync(url))`.
 
 ---
 
@@ -167,6 +176,10 @@ await session.stop();
 Similar voices may still get through. Short clips, changes in microphone or room, and equally loud speakers can also cause missed words. **Do not use this for authentication or access control.** Record a speaker only with their consent.
 
 ### Optional word hints
+
+In the playground, open **Settings** and enter names or terms in **Word hints** and click **Apply** before starting the microphone. Hints apply to files too. Studio uses the CPU while hints are active. Use **Clear hints** to go back to the default decoder.
+
+The decoder checks whether a hint matches the initial reading or a close acoustic alternative. If none match, the normal phrase search, missing word endings and second reading remain available. A matching hint still protects the first reading from those wider changes. Adding a long list of common words can therefore hurt accuracy.
 
 When you know which names or words to expect, give the recognizer a short list. Hints are off by default. They apply to one-shot transcription and live dictation, including the dictation fallback in hybrid mode.
 
@@ -288,9 +301,9 @@ stt.settings;                                     // plain JSON-serializable set
 | `preRollMs` | `300` / `250` | Pre-onset audio kept in ms so soft initial consonants are preserved |
 | `maxMs` | `20000` / `5000` | Maximum phrase duration in ms before automatic split |
 | `softMaxMs` | `8000` | Phrase length in ms after which a brief pause (`softHangMs`) splits long speech |
-| `softHangMs` | `150` | Brief pause in ms used once `softMaxMs` is reached |
-| `onsetDb` | `15` | Normal onset above room noise in dB. In dictation and hybrid modes, a varying, pitched sound can start up to 7 dB lower if it also exceeds `releaseDb`. |
-| `releaseDb` | `8` | Pause threshold in dB above room noise. In dictation and hybrid modes, a varying, pitched sound can continue up to 4 dB below this threshold while retaining at least half the configured margin. |
+| `softHangMs` | `300` / `150` | Brief pause in ms used once `softMaxMs` is reached (dictation and hybrid / commands) |
+| `onsetDb` | `15` | Normal onset above room noise in dB. In dictation and hybrid modes, a varying, pitched sound can start up to 7 dB lower, or 9 dB lower in steady background noise, if it also exceeds `releaseDb`. |
+| `releaseDb` | `6` / `8` | Pause threshold in dB above room noise (dictation and hybrid / commands). In dictation and hybrid modes, a varying, pitched sound can continue up to 4 dB below this threshold while retaining at least half the configured margin. |
 | `dropDb` | `35` | dB drop below utterance peak that also counts as paused |
 | `minLevelDb` | `-78` / `-60` | Minimum block level for onset in dBFS (`-78` dictation and hybrid, `-60` commands). Raise this to ignore faint sounds. |
 | `maxDistance` | `4.6` | Maximum DTW distance accepted for taught commands (lower = stricter) |
@@ -317,6 +330,8 @@ Because `stt.wasm` has **zero host imports**, any WebAssembly runtime (`wasmtime
 
 ## How It Works & Benchmarks
 
+The following engineering benchmarks cover the original Standard and Small builds unless labelled otherwise. See the [Nano and Large benchmarks](docs/playground.md#word-error-rates) for the two playground models.
+
 1. **Streaming Resampler & Adaptive Speech Segmenter** (`src/resample.rs`, `src/stream.rs`). Windowed-sinc resampling converts microphone audio to 16 kHz for dictation. The detector measures 10 ms blocks after removing DC bias and retains 250–300 ms of pre-roll. At startup, after a forced split or after 200 ms of digital silence, it checks for pitch and changes in level so the first word can be heard immediately. It estimates background noise from the 20th percentile of recent levels. During active dictation it uses the 5th percentile to keep a run of louder words from masking quieter ones. Commands-only mode keeps the stricter estimate throughout.
 2. **Conformer-CTC Speech Recognition** (`src/conformer/`). This pure-Rust implementation of NVIDIA's 16-layer `stt_en_conformer_ctc_small` uses an 80-band log-mel frontend, convolutional subsampling, relative-positional multi-head self-attention, depthwise separable convolutions and 1,024-piece CTC decoding with word timestamps and confidence scores. The full-precision implementation was verified to within `1e-4` log-probability against the reference ONNX export. The default quantized weights change predictions, as measured below. For audio longer than 24 seconds, each pass ends in the quietest 200 ms between 12 and 24 seconds to limit attention costs.
 3. **Few-Shot Voice Commands** (`src/frontend.rs`, `src/features.rs`, `src/dtw.rs`, `src/commands.rs`): Utterance-normalized MFCC + regression delta extraction with Sakoe-Chiba banded Dynamic Time Warping and runner-up ratio rejection.
@@ -327,7 +342,7 @@ The [dictation path](src/isolation.rs) checks turns across pauses. A small netwo
 
 With a manually enrolled voice, a tentative overlap can lead the mask to suppress the enrolled speaker. If the speaker passes the solo identity check but the mask would keep less than 40% of the spectral magnitude, the filter leaves the audio intact. This safeguard only applies after the target passes the minimum presence check. A confident overlap still triggers separation.
 
-For solo dictation with at least three seconds of active enrolment speech, a close match also considers how the spectral features vary together. This can help recognise the speaker when the balance of frequencies changes. Short enrolments and taught commands keep their original matching rules.
+For solo dictation with at least three seconds of active enrolment speech, a close match also considers how the spectral features vary together. This can help recognise the speaker when the balance of frequencies changes. For replies with one second or less of active speech, this extra evidence can only strengthen a match. Longer replies can provide evidence against a match, with the full penalty available after four seconds. Short enrolments and taught commands keep their original matching rules.
 
 For mixtures, the [separator](src/conformer/separate.rs) refines the two voices together. Each estimate also uses frames where that person appears to dominate. Both passes reuse the existing weights. In the initial manual estimate, the enrolled voice has 2.5 times the weight of the local foreground estimate.
 
@@ -337,19 +352,21 @@ If those votes are inconclusive, two clear turns that closely match in both dire
 
 If the selector still abstains on a fresh recording with at least three turns, it tries shorter windows of about two seconds. A clear return must match the leading voice more strongly than the competing voice. This retry only guides overlap and leaves the original history intact.
 
+If both attempts fail, a recording with at least four turns and exactly two distinct, clear observations has one more check. An uncertain return by one of the voices must occupy a whole, unsplit turn of at least two seconds. The acoustic match must be strong in both directions, with a clear margin over the competing voice. Conflicting returns cause the selector to abstain. The return contributes no audio to either profile. This fallback can guide separation of a confident, balanced overlap and leaves solo speech alone.
+
 Close matches across turns count more than marginal ones. A clear voice that has little support from other turns can serve as the competing voice. The selector excludes its entire turn from the main voice profile. A short return can help establish that a voice recurs without changing the profile. Automatic references stay in memory and are never exported.
 
-If the first vote finds no clear competitor, the selector looks again for a contrasting example. It uses the least supported turn only if a third turn independently confirms the main voice by a sufficient margin. This preserves the speaker choice and keeps the proposed competitor's entire turn out of the main voice profile, even when the voices are similar enough to vote for each other.
+If the first vote finds no clear competitor, the selector looks again for a contrasting example. It uses the least supported turn only if a third turn independently confirms the main voice. With exactly three clear observations from different turns, a narrow lead can suffice when the same two turns also match each other more strongly on voice prints than either matches the third. This preserves the speaker choice and keeps the proposed competitor's entire turn out of the main voice profile, even when the voices are similar enough to vote for each other.
 
-Brief interruptions can be hard to detect across a long turn. If the usual selector has a competing voice and the whole-turn overlap score is just below the threshold, it checks two-second windows half a second apart. Two consecutive windows must indicate overlap and the target share must be 30–70%.
+Brief interruptions can be hard to detect across a long turn. If the usual selector has a competing voice and the whole-turn overlap score is just below the threshold, it checks two-second windows half a second apart. Two consecutive windows must indicate overlap. For these tentative cases, each speaker must account for at least a third of the estimated spectral magnitude.
 
 When the voices sound alike, automatic mode checks whether the mixture has shifted from the main voice towards the competing one. If so, it emphasises their acoustic differences and subtracts less of the estimated background, which can contain parts of the main speaker's words. If both masks claim the same sounds, the separator also emphasises features that distinguish the main voice from the current mixture. This adjustment applies only to that turn.
 
 A [contrast network](tools/finetune_joint.py) compares both voices even when their individual masks claim the same sounds. If no second voice sample is available, a confident overlap lets the filter estimate that voice from the sound removed by the first mask. This works with manual enrolment and automatic selection. The estimate is discarded after the turn.
 
-The network first predicts a mask for the full spectrum, then tracks 16 frequency bands separately to refine that prediction. It uses the original target reference and sharpens the masks while estimating local voices. The final audio uses a softer mask with 30% of the first prediction and 70% of the second. These extra passes cost processing time.
+The network first predicts a mask for the full spectrum, then tracks 16 frequency bands separately to refine that prediction. Two [training runs](models/README.md) on 251 LibriSpeech readers teach the separator how much speech belongs to the target and how to recover that speech when voices overlap. A final calibration step combines those objectives in one decoder. During recognition the filter retains the original target reference and sharpens the masks while estimating local voices. The final audio uses a softer mask with 30% of the first prediction and 70% of the second. These extra passes cost processing time.
 
-After separation, a single gain caps the turn at 0.006 RMS. For turns over 1.5 seconds without hints, both builds can retry uncertain multi-word phrases with a 20 ms delay. Automatic mode reads the audio at half level first to reduce interference, then at full level to recover quieter consonants. Manually enrolled voices use the reverse order. Automatic mode allows an extra 40 ms of timing difference when both readings support the same word piece over silence. This can cost an extra recognition pass on overlapping speech. Solo audio bypasses the mask and uses the usual decoder settings.
+After separation, a single gain caps the turn at 0.006 RMS. For turns over 1.5 seconds with no matching hint, both builds can retry uncertain multi-word phrases with a 20 ms delay. Automatic mode reads the audio at half level first to reduce interference, then at full level to recover quieter consonants. Manually enrolled voices use the reverse order. Automatic mode allows an extra 40 ms of timing difference when both readings support the same word piece over silence. In the standard build, automatic mode gives a word piece less weight if both readings support it weakly or the full-level retry gives it very little support. In the small build, if either reading favours silence, the other must supply an extra log unit of evidence for that piece. This can cost an extra recognition pass on overlapping speech. Solo audio bypasses the mask and uses the usual decoder settings.
 
 For long files with a competing speaker, automatic mode checks whether an equally quiet pause would avoid an extra pass through overlapping speech. It moves a cut only if the new plan needs fewer passes and keeps a verified overlap together. The 24-second limit on each pass still applies.
 
@@ -361,40 +378,47 @@ The [automatic benchmark](src/isolation/benchmark.rs) simulates 120 conversation
 
 | Native target WER | Standard | Small |
 |---|---:|---:|
-| Filter off | 82.83% | 83.27% |
-| Previous automatic, all 120 mixtures | 24.85% | 25.97% |
-| Automatic, all 120 mixtures | 23.21% | 23.57% |
-| Automatic, 60 same-sex pairs | 33.75% | 34.25% |
-| Automatic, 60 cross-sex pairs | 13.56% | 13.79% |
+| Filter off | 82.75% | 82.91% |
+| Automatic v1.1.0, all 120 mixtures | 23.21% | 23.57% |
+| Automatic, all 120 mixtures | 20.33% | 20.01% |
+| Automatic, 60 same-sex pairs | 29.31% | 28.56% |
+| Automatic, 60 cross-sex pairs | 12.11% | 12.18% |
 
-Both builds identified the recurring reader in 114 conversations, abstained in five and made one other or ambiguous selection. The standard build went from 621 to 580 word errors and the small build from 649 to 589. Automatic mode preserved the original audio and pass boundaries on all 2,620 standalone files and on 119 of 120 clean final turns replayed with conversation history. Continuous overlap from the start gives the filter no clear example to follow.
+Both builds identified the recurring reader in 114 conversations, abstained in five and made one other or ambiguous selection. Standard made 508 word errors and small made 500, previously 516 and 512 respectively. Automatic mode preserved the original audio and pass boundaries on all 2,620 standalone files and on 119 of 120 clean final turns replayed with conversation history. Continuous overlap from the start gives the filter no clear example to follow.
 
 The [WASM benchmark](tools/bench_wasm.mjs) runs complete recordings with 800 ms pauses. It passes one buffer per conversation and uses word timestamps to score just the final mixture. Scores can differ from the native test because the file decoder finds its own turns and can use evidence from the entire recording. The benchmark uses the group labels only to report errors. Speaker selection has no access to the reader IDs or sex labels.
 
 #### Similar voices at equal loudness
 
-The [second set](tests/data/similar.tsv) pairs each reader with two acoustically similar readers. Each partner ranked among the three closest of 19 same-sex candidates on [separate calibration recordings](tests/data/README.md#similar-voices-at-equal-loudness). The 80 trials use different recordings from development, with the same readers. These are simulated mixtures and the similarity scores use acoustic features rather than listener judgements.
+The [second set](tests/data/similar.tsv) pairs each reader with two acoustically similar readers. Each partner ranked among the three closest of 19 same-sex candidates on [separate calibration recordings](tests/data/README.md#similar-voices-at-equal-loudness). The 80 trials use different recordings from development, with the same readers. These are simulated mixtures. Acoustic features determine similarity. The previous columns use the earlier local build with the same separator weights, before the changes to automatic speaker selection and overlap decoding. These simulated recordings informed development.
 
-| Automatic WASM WER, complete recordings | Standard before | Standard now | Small before | Small now |
+| Automatic WASM WER, complete recordings | Previous standard | Standard now | Previous small | Small now |
 |---|---:|---:|---:|---:|
-| Similar voices, 80 recordings, 1,605 target words | 43.80% (703) | 41.62% (668) | 44.30% (711) | 42.24% (678) |
-| Closest partner within that set, 37 recordings, 747 target words | 42.97% (321) | 40.83% (305) | 44.31% (331) | 41.23% (308) |
-| Broader set, 120 recordings, 2,499 target words | 24.69% (617) | 22.41% (560) | 25.21% (630) | 22.29% (557) |
-| Same-sex pairs within the broader set, 1,194 target words | 34.34% (410) | 31.99% (382) | 35.18% (420) | 31.91% (381) |
-| Cross-sex pairs within the broader set, 1,305 target words | 15.86% (207) | 13.64% (178) | 16.09% (210) | 13.49% (176) |
+| Similar voices, 80 recordings, 1,605 target words | 35.58% (571) | 34.33% (551) | 36.45% (585) | 35.08% (563) |
+| Closest partner within that set, 37 recordings, 747 target words | 36.01% (269) | 34.94% (261) | 37.08% (277) | 35.48% (265) |
+| Fresh sentences from 25 of those pairs, 41 recordings, 842 target words | 42.64% (359) | 37.05% (312) | 43.35% (365) | 38.60% (325) |
+| Broader set, 120 recordings, 2,499 target words | 20.41% (510) | 20.29% (507) | 20.69% (517) | 20.57% (514) |
+| Same-sex pairs within the broader set, 1,194 target words | 29.23% (349) | 28.98% (346) | 29.23% (349) | 29.40% (351) |
+| Cross-sex pairs within the broader set, 1,305 target words | 12.34% (161) | 12.34% (161) | 12.87% (168) | 12.49% (163) |
 
-Counts in parentheses are word errors. On the 80 similar-voice recordings the standard build made 35 fewer errors and the small build made 33 fewer. The [closest partner subset](tests/data/closest.txt) includes 37 readers whose closest match was available for a trial. On that subset the standard build made 16 fewer errors (5.0% relative reduction) and the small build made 23 fewer (6.9%). These fixed tests helped compare changes. The training clips for the separator came from separate datasets.
+Counts in parentheses are word errors. The [closest partner subset](tests/data/closest.txt) includes 37 readers whose closest match was available for a trial. Across all 80 recordings standard made 20 fewer errors and small made 22 fewer. The closest 37 account for 8 and 12 of those reductions respectively.
 
-With known turn boundaries, automatic similar-voice WER fell from 45.05% to 42.80% (723 to 687 errors) on standard and from 46.04% to 44.36% (739 to 712) on small. Both identified the target in 77 of 80 cases and abstained in three, as before. All 80 clean replays passed unchanged. Even with the correct speaker selected, substantial word errors remain during overlap.
+The [41 additional recordings](tests/data/closest-replay.tsv) reuse the earlier solo turns for 25 of those pairs. They use 82 different clips for the final overlap, chosen by duration before scoring. On standard, 11 improved and 30 tied. On small, 8 improved, 32 tied and 1 worsened. One recording accounted for 30 of the 47 errors saved on standard and 27 of the 40 on small. The new return check helped choose the recurring voice on this recording. Another recording from the same pair saved five and six errors respectively. On a different pair, both builds still made 33 errors in 34 words.
 
-The [manual enrolment test](src/isolation/benchmark.rs) replays the same mixtures with only the target reader's earlier solo clips for enrolment. Each clip supplies up to four seconds. The filter receives no reference for the competing voice. The standard build made 231 fewer word errors overall and 100 fewer on the closest pairs, a 24.8% relative reduction on that subset.
+For a separate check we fixed [48 additional mixtures](tests/data/README.md#new-mixtures-for-similar-voices) before testing the changes. The readers are familiar but the 96 final clips are absent from the other three mixture manifests. Over 960 target words, automatic WASM errors fell from 281 to 277 on standard (29.27% to 28.85%) and from 282 to 276 on small (29.38% to 28.75%). Both builds worsened on three of the 48 recordings. Of these 48 trials, 14 had a pairing absent from the three earlier manifests in either direction. On those 14 trials, standard saved one error and small made one more. The larger gains on the 41 development recordings may be specific to those speakers and histories.
 
-| Native WER with target enrolled | Standard before | Standard now | Small before | Small now |
-|---|---:|---:|---:|---:|
-| All 80 similar pairs, 1,605 words | 58.75% (943) | 44.36% (712) | 57.69% (926) | 45.23% (726) |
-| Closest 37 pairs, 747 words | 54.08% (404) | 40.70% (304) | 52.48% (392) | 42.44% (317) |
+With known turn boundaries, both builds previously made 599 errors (37.32%) on the 80 similar-voice trials. Standard now scores 36.57% (587 errors) and small 36.95% (593 errors). Both identified the target in 77 of 80 cases and abstained in three. All 80 clean replays passed unchanged. Even with the correct speaker selected, substantial word errors remain during overlap.
 
-The optional [CMU ARCTIC check](tests/data/README.md#transfer-to-cmu-arctic) uses seven different speakers in 84 equal-volume mixtures. It covers every same-sex pairing without ranking them by similarity. On 743 target words, native WER rose from 47.24% to 47.51% (351 to 353 errors) on standard and from 46.70% to 49.66% (347 to 369) on small. Both identified 83 targets, abstained once and preserved all 84 clean replays. Results varied by pair. For example, the only female pair had 72.94% WER on standard across 24 trials, one fewer error than before. The commands below include this check when the recordings are installed.
+The [manual enrolment test](src/isolation/benchmark.rs) replays the same mixtures with only the target reader’s earlier solo clips for enrolment. Each clip supplies up to four seconds. The error counts matched the previous build on both sets.
+
+| Native WER with target enrolled | Standard | Small |
+|---|---:|---:|
+| All 80 similar pairs, 1,605 words | 39.25% (630) | 38.63% (620) |
+| Closest 37 pairs, 747 words | 38.02% (284) | 37.48% (280) |
+
+On the 41 additional recordings, manual enrolment held at 44.66% (376 errors) on standard and 45.01% (379 errors) on small. The [enrolled benchmark](tools/bench_wasm.mjs) creates a fresh profile from earlier target clips in each recording and transcribes just the final mixture. Automatic mode has to choose the target but can also use earlier clips of the other voice.
+
+The optional [CMU ARCTIC check](tests/data/README.md#transfer-to-cmu-arctic) uses seven other speakers in 84 equal-volume mixtures. It covers every same-sex pairing without ranking them by similarity. On 743 target words, native WER went from 41.45% to 40.65% (308 to 302 errors) on standard and from 41.59% to 40.51% (309 to 301) on small. Both identified 83 targets, abstained once and preserved all 84 clean replays. Results varied by pair. The only female pair had 64.68% WER on standard across 24 trials.
 
 ```sh
 cargo test --release --lib isolation::benchmark -- --include-ignored --nocapture --test-threads=1
@@ -407,15 +431,15 @@ The native release benchmark used 160 trials across 40 LibriSpeech `test-clean` 
 
 | Input | Filter off | Previous enrolled | Current enrolled | Current overlap only | Small build, enrolled |
 |---|---:|---:|---:|---:|---:|
-| Target speaking alone | 3.15% | 7.79% | 6.91% | 3.15% | 6.79% |
-| Both voices equally loud | 82.38% | 35.35% | **24.74%** | 25.68% | 25.50% |
-| Target 6 dB louder | 44.42% | 20.98% | **18.98%** | 20.10% | 19.07% |
+| Target speaking alone | 3.03% | 6.67% | 6.61% | 3.03% | 6.43% |
+| Both voices equally loud | 82.26% | 21.98% | 21.98% | 22.95% | **21.92%** |
+| Target 6 dB louder | 43.94% | 16.37% | **16.37%** | 17.74% | 16.77% |
 
-The filter-off and overlap-only columns use the standard build. Overlap-only mode matched all 160 unfiltered solo targets and passed all 160 other speakers alone. After manual enrolment, both builds produced text for 148 solo targets, matched unfiltered text on 141 and rejected 146 other speakers. On these 160 sentences the unfiltered small build scored 2.97% WER.
+The filter-off and overlap-only columns use the standard build. Overlap-only mode matched all 160 unfiltered solo targets and passed all 160 other speakers alone. After manual enrolment, both builds produced text for 149 solo targets, matched unfiltered text on 143 and rejected 147 other speakers. On these 160 sentences the unfiltered small build scored 2.88% WER.
 
-A second solo check uses the first six unused sentences per reader after enrolment (`nearby`), covering 5,644 words. Standard enrolled WER rose from 3.60% to 3.76% (203 to 212 errors). The filter accepted 238 of 240 targets, down from 239, and rejected 211 other speakers, up from 210. With the filter off, errors rose from 177 to 179. For a single speaker in a quiet room, leave filtering off or use overlap-only mode to avoid losing an entire sentence to a failed voice match.
+A second solo check uses the first six unused sentences per reader after enrolment (`nearby`), covering 5,644 words. Standard enrolled WER held at 3.58% (202 errors). The filter accepted 239 of 240 targets and rejected 212 other speakers. With the filter off, WER held at 3.14% (177 errors). For a single speaker in a quiet room, leave filtering off or use overlap-only mode to avoid losing an entire sentence to a failed voice match.
 
-These overlaps were simulated and the same readers informed development. Results vary by voice and room. At equal loudness, standard enrolled WER fell from 47.16% to 34.25% on the 80 same-sex pairs and from 24.19% to 15.75% on the 80 cross-sex pairs. The filter can leave competing words or drop target speech. It returns a transcript without a separated audio file. Other benchmarks below use the filter off unless indicated.
+These overlaps were simulated and the same readers informed development. Results vary by voice and room. At equal loudness, standard enrolled WER held at 29.63% on the 80 same-sex pairs and 14.75% on the 80 cross-sex pairs. The filter can leave competing words or drop target speech. It returns a transcript without a separated audio file. Other benchmarks below use the filter off unless indicated.
 
 ```sh
 cargo run --release --example speakers -- n=160 skip=240 threads=8
@@ -429,31 +453,37 @@ cargo run --release --example speakers -- n=240 threads=8 nearby
 The default build includes two independent stages for dictation, including streamed dictation. Both run on the device. Neither affects DTW matching for taught commands.
 
 - [Noise suppression](src/conformer/denoise.rs) estimates persistent background sound from quieter moments. It attenuates frequencies with a high noise level and preserves timing. It skips clips shorter than 1.5 seconds and recordings without a clear background noise floor. It cannot identify a preferred speaker or separate overlapping voices.
-- A [compact English trigram model](src/conformer/context.rs) considers up to two words on each side of an uncertain word. For example, if both “two” and “to” fit the audio in “I want two see”, the context can favor “to”. This stage changes only one word per comparison and protects explicit word hints, common negations and words outside its vocabulary. It can only choose tokens proposed by the acoustic model. It has no generative text component.
+- A [compact English trigram model](src/conformer/context.rs) considers up to two words on each side of an uncertain word. For example, if both “two” and “to” fit the audio in “I want two see”, the context can favor “to”. This check considers one word at a time and protects explicit word hints, common negations and words outside its vocabulary. It can only choose tokens proposed by the acoustic model. On unmasked speech, strong context can also break a one-word tie between the combined result and either original reading. A word ending recovered across two frames keeps the same minimum requirement for context even if one frame favours a blank.
 
 For an offline comparison without either stage, build with `--no-default-features --features embedded-model,enhanced-decoding`. Add `context-model` or `noise-suppression` to that comma-separated list to enable just one. To try the original int8 weights with the current decoder, append `model=models/conformer_small_int8.bin` to a dictation benchmark.
 
 ### Live speech detection
 
+Dictation and hybrid mode now wait for 300 ms of quiet after the first 8 seconds, up from 150 ms. The pause threshold drops from 8 to 6 dB above room noise. This keeps softer continuations together at the cost of waiting longer for some phrases. The normal 600 ms pause, 20 s cap and commands-only settings are unchanged. To use the previous behaviour, set `{ releaseDb: 8, softHangMs: 150 }`.
+
 The dictation detector checks for pitch and a changing level near the background noise floor. It averages groups of samples before checking pitch so high-frequency noise is less likely to hide a quiet syllable. This helps keep a phrase together through a dip in volume. The minimum level and maximum drop from the phrase peak still apply.
 
-These comparisons replay the same recordings in 1,024-sample packets at 16 kHz without hints. The original detector used int8 weights. The previous and current standard builds use the same mixed-precision acoustic weights.
+The detector now checks for at least half a second of steady background levels before accepting a weaker voiced onset. On the 300-clip set below, this reduced errors by 39 with exercise bike noise and 84 with running water at 5 dB SNR. Clean errors and the number of triggers on the 408 background clips stayed the same.
 
-| Streaming input | Metric | Original detector | Earlier mixed-precision build | Previous standard | Current standard |
+These earlier comparisons predate the steady-background change. They replay the same recordings in 1,024-sample packets at 16 kHz without hints. The original detector used int8 weights. The later builds use the same mixed-precision acoustic weights.
+
+| Streaming input | Metric | Original detector | Earlier mixed-precision build | Standard v1.1.0 | Before steady-background change |
 |---|---|---:|---:|---:|---:|
-| LibriSpeech, clean | WER | 4.55% | 3.40% | 3.31% | **3.29%** |
-| With exercise bike at 10 dB SNR | WER | 16.10% | 9.57% | 9.22% | **8.81%** |
-| With running water at 10 dB SNR | WER | 17.31% | 9.76% | **9.06%** | 9.22% |
-| With exercise bike at 5 dB SNR | WER | — | — | 22.03% | **21.08%** |
-| With running water at 5 dB SNR | WER | — | — | 18.88% | **18.72%** |
-| Scaled to −60 dBFS peak, 16-bit PCM | WER | 100% | 6.57% | 6.46% | **6.40%** |
+| LibriSpeech, clean | WER | 4.55% | 3.40% | 3.29% | **3.11%** |
+| With exercise bike at 10 dB SNR | WER | 16.10% | 9.57% | 8.81% | **8.05%** |
+| With running water at 10 dB SNR | WER | 17.31% | 9.76% | 9.22% | **8.17%** |
+| With exercise bike at 5 dB SNR | WER | — | — | 21.08% | **18.90%** |
+| With running water at 5 dB SNR | WER | — | — | 18.72% | **17.07%** |
+| Scaled to −60 dBFS peak, 16-bit PCM | WER | 100% | 6.57% | 6.40% | **5.66%** |
 | Speech Commands, 4,074 isolated words | Exact match | 78.5% | 80.6% | 82.7% | **82.7%** |
 | Speech Commands, 408 background clips | Clips that triggered detection | **19** | 23 | 22 | 22 |
 | Same 408 clips | Clips that produced text | 2 | 5 | 1 | **1** |
 
 Calling `flush()` during speech now removes that phrase from the detector's background estimate while preserving earlier room tone. This helps it catch the start of a quieter phrase after a loud one. Consecutive microphone sessions can share an `AudioContext`. If a session fails to start, the SDK releases the microphone and context it opened.
 
-The LibriSpeech rows use clips 601–900 of `test-clean` (5,143 reference words). The noisy trials mix recordings from the Speech Commands background folder at a fixed signal-to-noise ratio, with one second of room sound on each side. At 5 dB, bike errors fell from 1,133 to 1,084 and water errors from 971 to 963. At 10 dB, water errors rose from 466 to 474. The quiet trial scales each recording separately. The original detector required a block above −60 dBFS, so it missed every clip in that trial. These are simulated conditions. Real microphones and automatic gain control can behave differently.
+The LibriSpeech rows use clips 601–900 of `test-clean` (5,143 reference words). The noisy trials mix recordings from the Speech Commands background folder at a fixed signal-to-noise ratio, with one second of room sound on each side. The quiet trial scales each recording separately. Compared with the prior 8 dB / 150 ms defaults, clean errors fell from 162 to 160. Bike errors fell from 452 to 414 at 10 dB and 1,074 to 972 at 5 dB. Water errors fell from 473 to 420 and 961 to 878 respectively.
+
+On a second slice (clips 1,201–1,500, 5,716 words), clean WER went from 3.32% to 3.18% and pink noise at 10 dB went from 6.23% to 5.74%. Reproduce with `skip=1200 n=300` and optionally `noise=pink_noise snr=10`. These are simulated microphone conditions on read speech. Real conversations, accents and automatic gain control can behave differently.
 
 For faint speech, use the dictation defaults. If background sounds trigger too often, try `await session.configure({ minLevelDb: -60, onsetDb: 18 })`. Commands-only mode retains its stricter thresholds. In a separate test of 7,885 streamed taught words from 100 speakers, the original and revised detectors matched the correct label on 80.4% of clips before rejection.
 
@@ -474,19 +504,27 @@ These are native release builds without vocabulary hints. Lower word error rates
 
 | Dataset | Metric | Greedy CTC, int8 | Enhanced, int8 | Older default, 127 levels | Current default |
 |---|---|---:|---:|---:|---:|
-| LibriSpeech `test-clean`, 2,620 clips | WER | 3.70% | 3.44% | 3.37% | **3.29%** |
-| LibriSpeech, first 300 clips scaled to −60 dBFS peak, 16-bit PCM | WER | — | 3.19% | 3.18% | **2.88%** |
-| CMU ARCTIC B, 7 speakers × 200 sentences | WER | 3.90% | 3.69% | 3.86% | **3.65%** |
-| CMU ARCTIC A, 7 speakers × 200 sentences | WER | 4.04% | 3.71% | 3.83% | **3.54%** |
+| LibriSpeech `test-clean`, 2,620 clips | WER | 3.70% | 3.44% | 3.37% | **3.18%** |
+| LibriSpeech, first 300 clips scaled to −60 dBFS peak, 16-bit PCM | WER | — | 3.19% | 3.18% | **2.74%** |
+| CMU ARCTIC B, 7 speakers × 200 sentences | WER | 3.90% | 3.69% | 3.86% | **3.42%** |
+| CMU ARCTIC A, 7 speakers × 200 sentences | WER | 4.04% | 3.71% | 3.83% | **3.34%** |
 | Speech Commands, 10 isolated words, 4,074 clips | Exact match | 72.2% | 80.6% | 80.5% | **82.4%** |
 | Speech Commands, 25 other words, 100 clips each | Exact match | 69.6% | 74.7% | 74.3% | **75.1%** |
-| Speech Commands `_silence_`, 408 clips | Non-empty transcripts | 10 | 7 | 8 | **5** |
+| Speech Commands `_silence_`, 408 clips | Non-empty transcripts | 10 | 7 | 8 | **2** |
 
-The decoder can split an unfamiliar spelling into two words when a close acoustic alternative preserves the prefix and the surrounding words. If the ending changes, both words need support from the spelling index and context model. The decoder protects hints, negations and recognised compounds.
+For multi-word speech with no matching hint, the decoder checks whether two adjacent frames both favoured a blank over the same continuation of a word. It adds up the probabilities of hearing the continuation in the first frame, the second frame or both. If that total beats the probability of two blanks by more than 20%, it can restore the missing piece at the stronger frame. It protects negations and word boundaries. This uses existing acoustic scores without another recognition pass.
 
-For multi-word speech longer than 1.5 seconds without hints, the standard decoder can now retry an uncertain reading even if all spellings are familiar. It shifts the audio by 20 ms and compares both readings. The confidence threshold scales with the number of words to limit the extra processing.
+The decoder can split an unfamiliar spelling into two words when a close acoustic alternative preserves the prefix and the surrounding words. If the ending changes, both words need support from the spelling index and context model. The decoder protects hints, negations and recognised compounds. For weak spelling alternatives it requires agreement from both dictionaries. Extending the search from three to four log units also requires matching first and last letters and a length difference of at most one.
 
-Compared with the preceding 103-level build, this reduced errors from 1,743 to 1,729 across 52,576 LibriSpeech reference words. Exact sentence matches rose from 62.6% to 62.7%. On ARCTIC B, errors fell from 464 to 458 across 12,554 words. On ARCTIC A, they fell from 456 to 446 across 12,600 words. These datasets informed development and precision selection. Results can vary with the speaker and recording conditions.
+For multi-word speech longer than 1.5 seconds with no matching hint, the standard decoder checks both the average confidence across the phrase and individual word starts. A single uncertain word start can trigger a second reading even if the rest of the phrase is clear. The decoder shifts the audio by 20 ms and compares both readings. This adds processing time on uncertain phrases.
+
+The [CTC prefix beam search](src/conformer/refine/beam.rs) considers up to five prefixes over at most six frames (240 ms) of uncertain speech. It sums the evidence for alignments that spell the same text and keeps the strongest alignment for word timing. The English context model can support a substitution, a split or a join. It protects negations, contractions and explicit word hints. The search requires multiple words and more than 1.5 seconds of audio.
+
+On unmasked speech a replacement recognised by both dictionaries can get an extra log unit of support if the original spelling is missing from the context table. It must preserve the first letter. If the original spelling is already recognised, it must also preserve the ending and stay within one letter of the original length. Names and unusual spellings can still be misheard.
+
+On automatically separated speech, the search runs only on the combined reading after timing alignment. It halves the log-probability gaps and doubles the context weight to account for residue from the competing voice. Word confidence and timestamps still use the original acoustic scores and frame positions. Manually enrolled separation keeps its previous decoding rule.
+
+On 52,576 LibriSpeech words, standard went from 1,679 to 1,672 errors, with 63.9% exact sentence matches. ARCTIC A held at 421 errors across 12,600 words and ARCTIC B from 442 to 429 across 12,554 words. At −60 dBFS the decoder made 194 errors across 7,083 words, down from 198. These datasets informed development. The same prompts recur across ARCTIC speakers, so some spelling corrections count several times.
 
 Use hints only when they fit the topic. In the previous build, supplying all ten command words raised exact matches on those words from 80.5% to 88.9% but lowered accuracy on the 25 unrelated words from 74.3% to 73.8%.
 
@@ -494,12 +532,14 @@ On a separate set of 3,500 clips (the first 100 entries per word in Speech Comma
 
 The [enhanced decoder](src/conformer/refine.rs) also handles faint audio, spelling and isolated words on the device.
 
+Both WASM builds returned text on two of 408 unpadded Speech Commands background clips, down from five. Several clips come from the same source recording. Both builds returned empty transcripts for all 100 [digital silence checks](tests/smoke.mjs) (0.2 to 3 seconds).
+
 - For very quiet recordings, limited gain before mel feature extraction helps preserve consonants. The decoder removes a dominant DC offset before noise estimation. A single click that carries more than half the recording's energy can be replaced using neighbouring samples so it doesn't disable gain. For phrases longer than 1.5 seconds with an abrupt start, the decoder can add 40 ms of context before the audio, then map predictions back to the original timeline.
 - A second or more of digital silence at either end can distort feature normalisation. The decoder trims whole 40 ms frames of zeros, keeping at least 160 ms of context. It preserves the original duration and word times. In a replay of 1,000 Speech Commands clips with two seconds of zeros on each side, exact matches rose from 50.7% to 78.5%. Both builds produced text on four of 408 background clips padded the same way.
 - When two adjacent frames emit the same token, the decoder can check a replacement against word hints and context. Both frames must support the replacement within the same total score limit as a single frame.
 - When a spelling is unfamiliar, the decoder can try changes to two nearby token predictions under a shared score limit. Weaker alternatives need support from both the spelling index and the context vocabulary. It can also split or join a word if the letters and surrounding words stay the same. For an uncertain phrase with an unresolved spelling, one extra pass shifted by 20 ms can replace a single word while preserving its neighbours. Rare names can still be mistaken for familiar words. Add hints for names you expect.
 - For an uncertain isolated word up to 1.5 seconds long, the model processes two copies together. Short predictions can retry with shifts of 20, 30 and 10 ms while confidence remains low. Paired retries need matching readings on the two copies and a better average acoustic score, with a small preference for hints. The small model has [additional retries](#choosing-a-build). These cost processing time. Word times stay within the original recording.
-- With noise suppression enabled, a weak single-word prediction on a 0.75–1.5 second clip can be suppressed when the loud and quiet frames differ by less than 8 dB. This reduces false transcripts on steady noise. It can also suppress a very even, quiet utterance.
+- For weak single-word predictions on 0.75–1.5 second clips, noise suppression compares the 10th and 95th percentiles of 30 ms frame power. If any frame is smooth enough to be voiced, this check can reject a prediction when the spread is below about 8 dB. For rougher sounds the threshold is about 12 dB. This can still suppress very even, quiet speech.
 
 Run the benchmarks with the datasets unpacked under `data/` or `STT_DATA`. To compare greedy decoding, insert `--no-default-features --features embedded-model` before `--example` and omit `hints`. This also leaves out the English index. Build the current WASM locally with `npm run build` to use the new decoder.
 
@@ -529,28 +569,52 @@ For a microphone gate test, run `cargo run --release --example bench -- fsdd gat
 
 ## Build, Test & Run Demo Locally
 
-Requires Rust (with `rustup target add wasm32-unknown-unknown`) and Node.js 18+:
+Use Rust with the `wasm32-unknown-unknown` target and Node.js 22 or later. Install Binaryen for `wasm-opt` optimisation. Recognition builds use the checked-in weights and need no training data.
 
 ```sh
-npm run build      # produces pkg/stt.wasm, pkg/stt.wasm.br, pkg/stt.js and pkg/stt.d.ts
-npm test           # runs Rust release unit tests + Node WASM smoke tests
-npm run build:small  # optional pkg/stt-small.wasm and pkg/stt-small.wasm.br
-npm run test:small   # runs the same checks with the smaller model
-npm run demo       # starts local studio at http://localhost:8081/demo/
+rustup target add wasm32-unknown-unknown
+npm run build:playground
+npm run test:nano
+npm run test:large
+```
 
-# Native CLI example:
+For the complete website, continue with these commands. The first website build downloads the [TTS](https://github.com/f2i-com/tts) companion files pinned in `tools/tts.lock.json` and checks their hashes.
+
+```sh
+npm run build
+npm test
+npm run build:small
+npm run test:small
+npm run build:webgpu
+npm run build:webgpu -- --small
+npm run build:site
+npm run test:site
+npm run demo
+```
+
+Open the [built playground](http://localhost:8081/target/studio/#studio). To host it, serve the contents of `target/studio/` over HTTPS. You can also extract `stt-demo-site.zip` from [Releases](https://github.com/f2i-com/stt/releases). Set the MIME type to `text/javascript` for `.js` and `.mjs` and `application/wasm` for `.wasm`.
+
+The [speech-to-speech demo](https://stt.computer/#speech-to-speech) lets a TTS voice read back the transcript. The shared demo is pinned in `demo/speech-demo`. To update it, change the TTS project and run `npm run update:speech-demo -- ../tts`. See the [integration guide](demo/speech-demo/README.md).
+
+### Native CLI
+
+```sh
 cargo run --release --example transcribe -- --words tests/data/henry.wav
-cargo run --release --example transcribe -- --json tests/data/henry.wav
+cargo run --release --features australian --example transcribe -- --json tests/data/address.wav
+cargo run --release --features australian-mates --example transcribe -- --words tests/data/address.wav
 cargo run --release --no-default-features --example transcribe -- --model models/conformer_small_compact.bin tests/data/henry.wav
 ```
 
 ### Choosing a build
 
-The demo uses the standard model by default. To try the small model after building it, open [the small demo](http://localhost:8081/demo/?model=small). Both share the same SDK. Enabling WebGPU loads a second module on the first WAV transcription.
+| Model | Build command | Module in `pkg/` | Rust feature |
+|---|---|---|---|
+| [Large](https://stt.computer/?model=large#studio) | `npm run build:large` | `stt-large.wasm` | `australian-mates` |
+| [Nano](https://stt.computer/?model=nano#studio) | `npm run build:nano` | `stt-nano.wasm` | `australian` |
+| [Standard](https://stt.computer/?model=standard#studio) | `npm run build` | `stt.wasm` | Default features |
+| [Small](https://stt.computer/?model=small#studio) | `npm run build:small` | `stt-small.wasm` | `small-model` |
 
-For a ready-to-host Studio, extract [stt-demo-site.zip](https://github.com/f2i-com/stt/releases/download/v1.3.0/stt-demo-site.zip) into a folder on an HTTPS server. To build it yourself, run `npm run build`, `npm run build:small`, `npm run build:webgpu`, `npm run build:webgpu -- --small`, then `npm run build:site`. Serve `target/studio/` with JavaScript MIME types for `.js` and `.mjs`, and `application/wasm` for `.wasm`.
-
-That folder is the whole of [stt.computer](https://stt.computer/), and it also works in a subfolder. Its [speech-to-speech demo](https://stt.computer/#speech-to-speech) writes down a sentence and has a [TTS](https://github.com/f2i-com/tts) character read the corrected words, all in the browser. `build:site` needs Node.js 22. The first time, it downloads the TTS release pinned in `tools/tts.lock.json` and checks it. The demo itself is a pinned copy from TTS in `demo/speech-demo`. Change it there, then run `npm run update:speech-demo -- ../tts`. [How it works, and how to test both projects together](demo/speech-demo/README.md).
+`npm run build:playground` builds Nano and Large. Each build also generates a Brotli copy, `pkg/stt.js` and `pkg/stt.d.ts`. You can use a different model by passing its URL to the SDK.
 
 ```js
 import init, { STT } from "./pkg/stt.js";
@@ -561,34 +625,40 @@ stt.setAutoSpeaker(true);
 
 | Local benchmark | Standard | Small |
 |---|---:|---:|
-| Raw module | 11,947,520 bytes | 10,481,345 bytes |
-| Brotli download | 11,409,378 bytes | 9,945,861 bytes |
-| LibriSpeech clean WER, 2,620 clips | **3.29%** | 3.30% |
-| LibriSpeech quiet WER, first 300 clips | **2.88%** | 2.98% |
+| Raw module | 11,980,443 bytes | 10,478,016 bytes |
+| Brotli download | 11,422,061 bytes | 9,951,558 bytes |
+| LibriSpeech clean WER, 2,620 clips | **3.18%** | 3.23% |
+| LibriSpeech quiet WER, first 300 clips | **2.74%** | 2.92% |
 | Speech Commands exact matches, 4,074 clips | 82.4% | **82.7%** |
 | Speech Commands other words, 2,500 clips | **75.1%** | 74.4% |
 | Speech Commands validation, 3,500 clips | 76.2% | **76.4%** |
-| Exercise bike streamed WER, 10 dB | **8.81%** | 8.83% |
-| Running water streamed WER, 10 dB | 9.22% | **8.89%** |
-| Automatic equal-volume speech WER, 120 mixtures | **23.21%** | 23.57% |
-| Automatic similar-voice WER, 80 mixtures | **42.80%** | 44.36% |
-| Enrolled equal-volume speech WER, 160 mixtures | **24.74%** | 25.50% |
+| Exercise bike streamed WER, 10 dB, before steady-background change | 8.05% | **7.99%** |
+| Running water streamed WER, 10 dB, before steady-background change | 8.17% | **7.95%** |
+| Automatic equal-volume speech WER, 120 mixtures | 20.33% | **20.01%** |
+| Automatic similar-voice WER, 80 mixtures | **36.57%** | 36.95% |
+| Enrolled equal-volume speech WER, 160 mixtures | 21.98% | **21.92%** |
 
-On 52,576 clean words, the small model made 1,736 errors and standard made 1,729. They matched 62.6% and 62.7% of sentences exactly. In the earlier background test both produced text for five of 408 clips. These datasets informed development. Small differences may reverse on another microphone or voice.
+On 52,576 clean words, small went from 1,710 to 1,698 errors and matched 63.4% of sentences exactly. ARCTIC A went from 419 to 418 errors (3.32%) and ARCTIC B from 438 to 426 (3.39%). At −60 dBFS the small build went from 210 to 207 errors. These datasets informed development. Small differences may reverse on another microphone or voice.
 
 The small decoder compares uncertain phrases against a second reading delayed by 20 ms. When both readings agree, their words take priority over a conflicting merge. If combining word pieces creates an unfamiliar spelling, an original reading can repair up to two words with the surrounding text unchanged. These checks keep the chosen path's confidence and timings. Uncertain isolated words can get a retry with 200 ms of silence between copies, then shorter versions centred on the original clip and a final shifted single copy. Extra inference costs CPU time. Both models expand to the same dimensions in memory.
 
-Scores come from native release builds, using the commands above. Add `--features small-model` before `--example` to reproduce the small decoder and weights together. File sizes come from local WASM builds and vary by toolchain. The small build checks that the raw module is below 10 MiB (10,485,760 bytes). Install Binaryen for `wasm-opt` SIMD optimisation. If needed, the build retries using Rust's size optimisation.
+Scores come from native release builds, using the commands above. Add `--features small-model` before `--example` to reproduce the small decoder and weights together. File sizes come from local WASM builds and vary by toolchain. The small build checks that the raw module is below 10 MiB (10,485,760 bytes). Install Binaryen for `wasm-opt` SIMD optimisation. The small build uses `-Oz` to fit the speed-optimised Rust build within the size limit. If needed, it retries using Rust's size optimisation.
 
-To check the actual modules with automatic mode enabled, build both files and run the following commands. The [Node benchmark](tools/bench_wasm.mjs) samples evenly across the local LibriSpeech file list. On this 300-file sample (5,992 words), small made 218 errors (3.64%) and standard made 222 (3.70%). Omit `n=300` to score all files or `--auto` to disable automatic mode.
+To check the actual modules with automatic mode enabled, build both files and run the following commands. The [Node benchmark](tools/bench_wasm.mjs) samples evenly across the local LibriSpeech file list. On this 300-file sample (5,992 words), standard went from 214 to 208 errors (3.57% to 3.47%) and small went from 212 to 213 (3.54% to 3.55%). Omit `n=300` to score all files or `--auto` to disable automatic mode.
 
 ```sh
 node tools/bench_wasm.mjs --auto n=300 threads=8
 node tools/bench_wasm.mjs --small --auto n=300 threads=8
 node tools/bench_wasm.mjs --auto --mixtures threads=12
 node tools/bench_wasm.mjs --auto --similar threads=12
+node tools/bench_wasm.mjs --auto --closest-replay threads=12
+node tools/bench_wasm.mjs --auto --transfer threads=12
 node tools/bench_wasm.mjs --small --auto --mixtures threads=12
 node tools/bench_wasm.mjs --small --auto --similar threads=12
+node tools/bench_wasm.mjs --small --auto --closest-replay threads=12
+node tools/bench_wasm.mjs --small --auto --transfer threads=12
+node tools/bench_wasm.mjs --enrolled --closest-replay threads=12
+node tools/bench_wasm.mjs --small --enrolled --closest-replay threads=12
 ```
 
 ### Design references for the small build
@@ -599,9 +669,7 @@ node tools/bench_wasm.mjs --small --auto --similar threads=12
 
 ### Serving the compressed module
 
-The local gzip sizes were 11,466,850 bytes for the standard build and 10,020,591 bytes for the small build. The acoustic weights are already entropy coded. Brotli further reduces the small module by 5.1%.
-
-The build precompresses the final WASM at Brotli quality 11. Keep fetching **`stt.wasm`**. The demo server sends the bytes from `stt.wasm.br` if the client accepts Brotli and serves the raw module otherwise. On your own server, keep both files together and configure precompressed responses on the same URL. Return `Content-Type: application/wasm` and `Vary: Accept-Encoding` on both versions, and add `Content-Encoding: br` only on the compressed response. Browsers decode it before WebAssembly streaming compilation.
+The build precompresses the final WASM at Brotli quality 11. Fetch the selected `.wasm` URL, such as `stt-nano.wasm`. The demo server sends the bytes from the matching `.wasm.br` sidecar if the client accepts Brotli and serves the raw module otherwise. On your own server, keep both files together and configure precompressed responses on the same URL. Return `Content-Type: application/wasm` and `Vary: Accept-Encoding` on both versions, and add `Content-Encoding: br` only on the compressed response. Browsers decode it before WebAssembly streaming compilation.
 
 For local file reads or an ordinary static host without content negotiation, use `stt.wasm`. The compressed file alone is not an executable module. Compression reduces bytes transferred. The engine still expands acoustic weights to floating point at startup.
 
@@ -611,11 +679,11 @@ For a lightweight build without embedded speech weights or language data, run `c
 
 ## Third-Party Data & Attribution
 
-- The embedded `models/conformer_small_compact.bin`, `models/conformer_small_6bit.bin` and earlier exports are quantized conversions of **NVIDIA's `stt_en_conformer_ctc_small`**, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). See [model credits](./models/README.md).
+- The embedded acoustic models, including the fine-tuned Nano and Large weights, are quantized versions of **NVIDIA's `stt_en_conformer_ctc_small`**, licensed under [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/). See [model credits](./models/README.md).
 - `models/english_context.bin` contains pruned and quantized scores from the [public-domain LibriSpeech language model on OpenSLR](https://www.openslr.org/11/).
 - `models/english_words.bin` is a filtered and hashed index of [david47k's English word list](https://github.com/david47k/top-english-wordlists) based on Google Books Ngrams, licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). See [model credits and regeneration instructions](./models/README.md).
-- `models/speaker_mask.bin`, `models/speaker_contrast.bin` and `models/voice_filter.bin` were trained locally on Google Speech Commands v0.02 training speakers and [Mini LibriSpeech train-clean-5](https://www.openslr.org/31/). See [training instructions and credits](./models/README.md).
-- The [test recordings](./tests/data/README.md) come from LibriSpeech `test-clean` (© Vassil Panayotov, [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/)).
+- `models/speaker_mask.bin`, `models/speaker_contrast.bin` and `models/voice_filter.bin` were trained locally on Google Speech Commands v0.02 training speakers and [Mini LibriSpeech train-clean-5](https://www.openslr.org/31/). The final stages used [LibriSpeech train-clean-100](https://www.openslr.org/12/). See [training notes and credits](./models/README.md).
+- The [test recordings](./tests/data/README.md) come from LibriSpeech `test-clean` (Vassil Panayotov et al., CC BY 4.0), MInDS-14 (Gerz et al., PolyAI, CC BY 4.0) and GLOBE (Wang, Song and Jha, CC0).
 - The website's speech-to-speech demo uses the engine and voices from [TTS](https://github.com/f2i-com/tts) and characters from [bot.computer](https://github.com/f2i-com/bot), both under the Apache License 2.0. TTS pronunciations come from the CMU Pronouncing Dictionary (BSD 2-Clause). The website's fonts use the SIL Open Font License 1.1. See [all credits](./demo/public/NOTICE.txt).
 - All Rust DSP, Conformer inference, DTW command recognition, and WebAssembly code is original to this project with zero runtime dependencies.
 
@@ -623,4 +691,4 @@ For a lightweight build without embedded speech weights or language data, run `c
 
 STT is created by [f2i.com](https://f2i.com) and released as open source under the [Apache License 2.0](LICENSE).
 
-The embedded speech model and English word index are third-party works under their own licences: CC BY 4.0 for NVIDIA's model and CC BY 3.0 for the word list. If you share STT or a product that includes it, keep the credits listed above.
+NVIDIA’s speech model is licensed under CC BY 4.0 and the English word list under CC BY 3.0. The source recordings, additional datasets, voices and fonts have their own terms. Keep the [model credits](models/README.md), [recording credits](tests/data/README.md) and applicable [notices](demo/public/NOTICE.txt) with your distribution.

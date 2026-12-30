@@ -52,6 +52,8 @@ export function makeServer(root = projectRoot) {
       return res.end();
     }
     if (rel.endsWith("/")) rel += "index.html";
+    if (rel === "/demo/LICENSE.txt") rel = "/LICENSE";
+    if (rel === "/demo/NOTICE.txt") rel = "/demo/public/NOTICE.txt";
     const file = path.join(root, rel);
     if (!file.startsWith(root + path.sep)) {
       res.writeHead(403);

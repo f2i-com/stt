@@ -1,4 +1,6 @@
-import init, { STT, decodeWav } from "../pkg/stt.js";
+import init from "../pkg/stt.js";
+import { australianHints } from "./au-hints.mjs";
+import { models, firstModel } from "./models.js";
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -12,6 +14,12 @@ const els = {
   micBtn: $("micBtn"),
   sampleBtn: $("sampleBtn"),
   preferGpu: $("preferGpu"),
+  hintForm: $("hintForm"),
+  wordHints: $("wordHints"),
+  applyHints: $("applyHints"),
+  addSlang: $("addSlang"),
+  clearHints: $("clearHints"),
+  hintStatus: $("hintStatus"),
   fileBackend: $("fileBackend"),
   voiceBadge: $("voiceBadge"),
   voiceStatus: $("voiceStatus"),
@@ -57,7 +65,12 @@ const STORAGE_KEY = "stt.computer/commands/v1";
 // The page's speech-to-speech demo and "On this device" panel (speech.js), when it has them.
 const site = globalThis.sttSite ?? null;
 
-const small = new URLSearchParams(location.search).get("model") === "small";
+const choices = [...document.querySelectorAll("[data-choice]")];
+let model = firstModel;
+let switching = false;
+let fileBusy = false;
+let hintsActive = false;
+let currentHints = [];
 let stt = null;
 let sdk = null;
 let fileEngine = null;
@@ -82,14 +95,16 @@ function log(msg) {
 }
 
 // ---- Theme switcher -----------------------------------------------------------------------
-const themes = ["auto", "light", "dark"];
+const themes = matchMedia("(prefers-color-scheme: dark)").matches
+  ? ["auto", "light", "dark"] : ["auto", "dark", "light"];
 let themeIdx = 0;
 els.themeBtn.onclick = () => {
   themeIdx = (themeIdx + 1) % themes.length;
   const mode = themes[themeIdx];
   if (mode === "auto") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = mode;
-  els.themeBtn.textContent = `Theme: ${mode[0].toUpperCase() + mode.slice(1)}`;
+  els.themeBtn.title = "Theme: " + mode + ". Switch theme";
+  els.themeBtn.setAttribute("aria-label", els.themeBtn.title);
 };
 
 // ---- Visualizer canvas --------------------------------------------------------------------
@@ -166,7 +181,7 @@ function appendTranscript(text, words, duration, tookMs, backend = "cpu") {
 
   if (duration && tookMs > 0) {
     const rtf = (duration * 1000) / tookMs;
-    els.speedStat.textContent = `${duration.toFixed(1)}s in ${Math.round(tookMs)}ms (${rtf.toFixed(0)}× real time)`;
+    els.speedStat.textContent = `${models[model].name} · ${duration.toFixed(1)}s in ${Math.round(tookMs)}ms (${rtf.toFixed(0)}× real time)`;
     els.perfBadge.textContent = `${rtf.toFixed(0)}× Real Time · Zero Network`;
   }
 }
@@ -245,11 +260,11 @@ function updateStatus() {
       activeMode === "dictation"
         ? "Dictation active — pause briefly to transcribe."
         : activeMode === "both"
-          ? "Hybrid active — short taught commands trigger actions; longer speech dictates."
+          ? "Hybrid active — short taught commands trigger actions. Longer speech becomes text."
           : "Commands mode active — say any taught command.";
     els.statusText.textContent = modeDesc;
   } else {
-    els.statusText.textContent = "Microphone is off. Start listening, try the sample audio, or drop an audio file.";
+    els.statusText.textContent = "";
   }
 }
 
@@ -257,6 +272,12 @@ function updateStatus() {
 // Keep enrollment separate from dictation and the saved command library.
 function updateVoiceControls() {
   const locked = !stt || Boolean(session) || els.micBtn.disabled || voiceBusy;
+  els.wordHints.disabled = els.applyHints.disabled = els.addSlang.disabled = locked;
+  els.clearHints.disabled = locked || !hintsActive;
+  for (const btn of choices) btn.disabled = switching || fileBusy || voiceBusy || !!session || (!!stt && els.micBtn.disabled);
+  $("openFile").disabled = !stt || switching || fileBusy || voiceBusy || !!session;
+  els.sampleBtn.disabled = $("openFile").disabled;
+  document.querySelector(".meter").hidden = !(session || cancelRecording);
   const active = Boolean(stt?.hasSpeaker);
   const automatic = Boolean(stt?.autoSpeaker);
   const canRecord = navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext;
@@ -398,6 +419,11 @@ els.overlapOnly.onchange = () => {
 // ---- Mode & Controls ----------------------------------------------------------------------
 async function selectMode(mode) {
   activeMode = mode;
+  $("commands").hidden = mode === "dictation";
+  els.dropPanel.dataset.mode = mode;
+  for (const button of document.querySelectorAll(".seg button")) {
+    button.setAttribute("aria-pressed", String(button.id === ({dictation: "modeDictationBtn", commands: "modeCommandsBtn", both: "modeBothBtn"})[mode]));
+  }
   els.modeDictationBtn.classList.toggle("active", mode === "dictation");
   els.modeBothBtn.classList.toggle("active", mode === "both");
   els.modeCommandsBtn.classList.toggle("active", mode === "commands");
@@ -430,6 +456,7 @@ async function startMic() {
   if (voiceBusy || els.micBtn.disabled) return;
   els.micBtn.disabled = true;
   site?.playing();
+  preview?.stop();
   updateVoiceControls();
   try {
     session = await stt.listen({
@@ -480,7 +507,7 @@ async function startMic() {
     }
 
     els.brandDot.classList.add("recording");
-    els.micBtn.textContent = "■ Stop Microphone";
+    els.micBtn.querySelector("span").textContent = "Stop microphone";
     els.micBtn.className = "danger";
     log(
       `microphone open at ${session.sampleRate} Hz (${session.usingWorker ? "Web Worker" : "main thread"})`
@@ -504,7 +531,7 @@ async function stopMic() {
     session = null;
     teachingLabel = null;
     els.brandDot.classList.remove("recording");
-    els.micBtn.textContent = "● Start Microphone";
+    els.micBtn.querySelector("span").textContent = "Start microphone";
     els.micBtn.className = "primary";
     els.micBtn.disabled = false;
     els.voiceStatus.textContent = "";
@@ -539,7 +566,7 @@ async function playPcmPreview(samples, sampleRate) {
     const src = audioCtx.createBufferSource();
     src.buffer = buf;
     src.connect(audioCtx.destination);
-    if (voiceBusy) return;
+    if (voiceBusy || session) return;
     site?.playing();
     preview?.stop();
     preview = src;
@@ -547,12 +574,39 @@ async function playPcmPreview(samples, sampleRate) {
   } catch {}
 }
 
-// The lightweight asynchronous API has no speaker enrollment. Always use
-// the configured STT engine when filtering or listening live.
+function applyHints(value) {
+  if (els.applyHints.disabled) return;
+  const hints = [...new Set(value.toLowerCase().split(/[,\s]+/).filter(Boolean))];
+  try {
+    stt.setWordHints(hints);
+    currentHints = hints;
+    hintsActive = hints.length > 0;
+    $("hintCount").textContent = hints.length ? hints.length + " active" : "Off";
+    els.wordHints.value = hints.join(", ");
+    els.hintStatus.textContent = hintsActive
+      ? `${hints.length} active. Reloading clears your hints.`
+      : "No active hints.";
+    updateVoiceControls();
+  } catch (error) {
+    els.hintStatus.textContent = "Hints unchanged. " + error.message;
+  }
+}
+els.hintForm.onsubmit = event => {
+  event.preventDefault();
+  applyHints(els.wordHints.value);
+};
+els.clearHints.onclick = () => applyHints("");
+els.addSlang.onclick = () => applyHints([els.wordHints.value, ...australianHints].join(", "));
+
+// The lightweight asynchronous API has no speaker enrollment or word hints.
 function updateBackend() {
   const filtering = stt?.hasSpeaker || stt?.autoSpeaker;
   els.fileBackend.classList.remove("live");
-  els.preferGpu.disabled = !stt || filtering || !navigator.gpu;
+  els.preferGpu.disabled = !models[model].gpu || !stt || filtering || hintsActive || !navigator.gpu;
+  if (hintsActive) {
+    els.fileBackend.textContent = "CPU · word hints";
+    return;
+  }
   if (!navigator.gpu) els.fileBackend.textContent = "CPU · WebGPU unavailable";
   else if (filtering) els.fileBackend.textContent = "CPU · voice filter";
   else if (!els.preferGpu.checked) els.fileBackend.textContent = "CPU";
@@ -582,7 +636,7 @@ els.preferGpu.onchange = () => {
 async function loadFileEngine() {
   try {
     const { createRecognizer } = await import("../pkg/webgpu.mjs");
-    const file = small ? "stt-small-webgpu.wasm" : "stt-webgpu.wasm";
+    const file = models[model].gpu;
     const response = await fetch(new URL("../pkg/" + file, import.meta.url));
     if (!response.ok) throw Error("Missing " + file);
     return await createRecognizer(await response.arrayBuffer(), {
@@ -621,13 +675,14 @@ function updateFileStatus(result) {
 }
 
 els.sampleBtn.onclick = async () => {
-  if (voiceBusy) return;
-  els.sampleBtn.disabled = true;
+  if (voiceBusy || switching || session || fileBusy || !stt) return;
+  setFileBusy(true);
   try {
-    els.statusText.textContent = "Transcribing sample clip (henry.wav)…";
-    const resp = await fetch("../tests/data/henry.wav");
+    els.statusText.textContent = "Transcribing the sample…";
+    const resp = await fetch(models[model].gpu ? "../tests/data/henry.wav" : "../tests/data/address.wav");
+    if (!resp.ok) throw new Error("Sample HTTP " + resp.status);
     const wavBytes = new Uint8Array(await resp.arrayBuffer());
-    const decoded = decodeWav(wavBytes);
+    const decoded = sdk.decodeWav(wavBytes);
     playPcmPreview(decoded.samples, decoded.sampleRate);
 
     const t0 = performance.now();
@@ -640,12 +695,19 @@ els.sampleBtn.onclick = async () => {
     els.statusText.textContent = "Could not transcribe the sample. Please try again.";
     log(`sample error: ${err.message}`);
   } finally {
-    els.sampleBtn.disabled = voiceBusy;
+    setFileBusy(false);
   }
 };
 
+function setFileBusy(busy) {
+  fileBusy = busy;
+  els.micBtn.disabled = els.teachBtn.disabled = busy;
+  updateVoiceControls();
+}
+
 async function handleAudioFile(file) {
-  if (!file || !stt || voiceBusy) return;
+  if (!file || !stt || voiceBusy || fileBusy || switching || session) return;
+  setFileBusy(true);
   els.statusText.textContent = `Transcribing ${file.name}…`;
   try {
     fileRanOn = "cpu";
@@ -660,6 +722,8 @@ async function handleAudioFile(file) {
   } catch (err) {
     els.statusText.textContent = `Could not transcribe ${file.name}: ${err.message}`;
     log(`file error: ${err.message}`);
+  } finally {
+    setFileBusy(false);
   }
 }
 
@@ -686,7 +750,30 @@ els.modeDictationBtn.onclick = () => selectMode("dictation");
 els.modeBothBtn.onclick = () => selectMode("both");
 els.modeCommandsBtn.onclick = () => selectMode("commands");
 
-els.copyBtn.onclick = () => navigator.clipboard?.writeText(els.transcript.textContent);
+$("openFile").onclick = () => els.fileInput.click();
+$("options").onclick = () => {
+  $("preferences").hidden = !$("preferences").hidden;
+  $("options").setAttribute("aria-expanded", String(!$("preferences").hidden));
+};
+
+function updateTranscript() {
+  const text = els.transcript.textContent.trim();
+  const n = text ? text.split(/\s+/).length : 0;
+  $("wordCount").textContent = n + (n === 1 ? " word" : " words");
+  els.copyBtn.disabled = els.clearBtn.disabled = els.downloadTxtBtn.disabled = !text;
+  els.wordChips.parentElement.hidden = !els.wordChips.childElementCount;
+  if (!text) els.speedStat.textContent = "";
+}
+new MutationObserver(updateTranscript).observe(els.transcript, { childList: true });
+els.copyBtn.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(els.transcript.textContent);
+    els.copyBtn.classList.add("copied");
+    setTimeout(() => els.copyBtn.classList.remove("copied"), 1600);
+  } catch {
+    els.statusText.textContent = "Copy unavailable. Select the transcript and copy it manually.";
+  }
+};
 els.clearBtn.onclick = () => {
   els.transcript.textContent = "";
   els.wordChips.textContent = "";
@@ -751,6 +838,47 @@ els.resetCfgBtn.onclick = async () => {
   await applySliders();
 };
 
+// The accuracy reference stays separate from the recogniser.
+{
+  const reference = $("reference"), result = $("accuracyResult");
+  const resetScore = () => { result.textContent = ""; };
+  reference.addEventListener("input", resetScore);
+  new MutationObserver(resetScore).observe(els.transcript, { childList: true, characterData: true, subtree: true });
+  $("clearReference").onclick = () => {
+    reference.value = "";
+    resetScore();
+  };
+  $("checkWords").onclick = async () => {
+    try {
+      const { words, distance, hesitationScores, slangTerms, termScores } = await import("../src/word_score.mjs");
+      const ref = words(reference.value), hyp = words(els.transcript.textContent);
+      if (!ref.length) {
+        result.textContent = "Enter the words from your recording first.";
+        return;
+      }
+      if (!hyp.length) {
+        result.textContent = "Transcribe a recording first.";
+        return;
+      }
+      if (ref.length * hyp.length > 4_000_000) {
+        result.textContent = "Choose a shorter excerpt to compare. Try about 10 minutes at a time.";
+        return;
+      }
+      const errors = distance(ref, hyp);
+      const matched = (label, score) => label + " · " + score.correct + " of " + score.expected
+        + " matched, " + (score.predicted - score.correct) + " unmatched predictions";
+      result.textContent = [
+        (100 * errors / ref.length).toFixed(2) + "% word error rate · " + errors
+          + (errors === 1 ? " error in " : " errors in ") + ref.length + (ref.length === 1 ? " word" : " words"),
+        matched("Fillers", hesitationScores(ref, hyp)),
+        matched("Slang (24-word list)", termScores(ref, hyp, word => slangTerms.has(word))),
+      ].join("\n");
+    } catch {
+      result.textContent = "Couldn't load the local scoring module. Check that the whole Studio was extracted.";
+    }
+  };
+}
+
 // ---- Boot `stt.wasm` ----------------------------------------------------------------------
 drawMeter();
 site?.onQuiet(() => {
@@ -759,32 +887,72 @@ site?.onQuiet(() => {
   try { preview?.stop(); } catch {}
   preview = null;
 });
-(async () => {
-  const moduleName = small ? "stt-small.wasm" : "stt.wasm";
-  try {
-    const t0 = performance.now();
-    els.perfBadge.textContent = `Loading ${moduleName}…`;
-    sdk = await init(new URL(`../pkg/${moduleName}`, import.meta.url));
-    stt = new STT();
-    stt.warmup();
-    const loadMs = Math.round(performance.now() - t0);
-    site?.loaded({ module: sdk.module, file: moduleName, totalMs: performance.now() - t0, memory: sdk.exports.memory.buffer.byteLength });
+function showModel(key) {
+  for (const btn of choices) btn.setAttribute("aria-pressed", String(btn.dataset.choice === key));
+  $("compute").hidden = !models[key].gpu;
+  $("state").parentElement.title = models[key].name;
+}
 
-    restoreCommands();
+async function loadModel(key) {
+  if (switching || fileBusy || voiceBusy || session || (stt && key === model)) return;
+  const { name, file } = models[key];
+  switching = true;
+  els.dropPanel.setAttribute("aria-busy", "true");
+  els.micBtn.disabled = els.teachBtn.disabled = true;
+  $("commands").inert = true;
+  $("preferences").inert = true;
+  updateVoiceControls();
+  showModel(key);
+  els.perfBadge.textContent = `Loading ${name}…`;
+  els.statusText.textContent = "";
+  const t0 = performance.now();
+  let next;
+  try {
+    const engine = await init(new URL("../pkg/" + file, import.meta.url));
+    next = new engine.STT();
+    next.warmup();
+    next.configure({ mode: activeMode });
+    if (stt) {
+      next.importCommands(stt.exportCommands());
+      if (stt.autoSpeaker) next.setAutoSpeaker(true);
+      else if (stt.hasSpeaker) next.importSpeaker(stt.exportSpeaker());
+      if (currentHints.length) next.setWordHints(currentHints);
+    }
+    const former = stt;
+    stt = next;
+    sdk = engine;
+    model = key;
+    former?.free();
+    fileEngine?.then(engine => engine?.dispose());
+    fileEngine = null;
+    els.preferGpu.checked = false;
+    if (!former) restoreCommands();
     renderCommands();
     await applySliders();
-
-    els.micBtn.disabled = false;
-    els.sampleBtn.disabled = false;
-    els.teachBtn.disabled = false;
-    updateVoiceControls();
-    els.perfBadge.textContent = `${small ? "Small" : "16 kHz"} Conformer + DTW · Ready (${loadMs} ms)`;
+    const totalMs = performance.now() - t0;
+    site?.loaded({ key, module: sdk.module, file, totalMs, memory: sdk.exports.memory.buffer.byteLength });
+    els.perfBadge.textContent = name + " ready";
+    log(`${file} loaded and warmed up in ${Math.round(totalMs)} ms`);
     updateStatus();
-    log(`${moduleName} loaded & model warmed up in ${loadMs} ms`);
+    const url = new URL(location.href);
+    if (former || url.searchParams.has("model")) {
+      url.searchParams.set("model", key);
+      history.replaceState(null, "", url);
+    }
   } catch (err) {
-    els.perfBadge.textContent = "Load Failed";
-    site?.failed();
-    els.statusText.textContent = `Failed to initialize ${moduleName}: ${err.message}`;
-    log(`fatal: ${err.message}`);
+    if (next && next !== stt) next.free();
+    showModel(model);
+    els.perfBadge.textContent = stt ? models[model].name + " ready" : "Load Failed";
+    els.statusText.textContent = `Couldn’t load ${name}. ` + (stt ? `Still using ${models[model].name}.` : "Try another model or reload.");
+    if (!stt) site?.failed();
+    log(`Could not load ${file}: ${err.message}`);
+  } finally {
+    switching = false;
+    els.dropPanel.removeAttribute("aria-busy");
+    $("commands").inert = $("preferences").inert = !stt;
+    els.micBtn.disabled = els.teachBtn.disabled = !stt;
+    updateVoiceControls();
   }
-})();
+}
+for (const btn of choices) btn.onclick = () => loadModel(btn.dataset.choice);
+loadModel(model);

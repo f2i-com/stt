@@ -16,7 +16,8 @@ const REOPEN_BLOCKS: usize = 25;
 #[derive(Clone, Debug)]
 pub struct SegmenterConfig {
     /// Level above the background that counts as speech starting, dB. In
-    /// dictation, varying voiced sounds can start up to 7 dB lower, above release_db.
+    /// dictation, varying voiced sounds can start up to 7 dB lower (9 dB
+    /// in steady background noise), always above release_db.
     pub onset_db: f32,
     /// Level above the background under which speech counts as paused, dB.
     /// In dictation, varying voiced sounds can continue up to 4 dB lower.
@@ -229,7 +230,7 @@ impl Segmenter {
 
     // Check for a voiced interval via normalized autocorrelation over 40 ms, bounded to 320
     // samples at any input rate. Test periods corresponding to 75–400 Hz.
-    fn voiced(&self, smooth: bool) -> bool {
+    fn voiced(&self, smooth: bool, min_correlation: f32) -> bool {
         let (a, b) = if self.speaking {
             (self.capture.as_slice(), &[][..])
         } else {
@@ -265,14 +266,14 @@ impl Segmenter {
                 cross += a * b;
                 power += a * a + b * b;
             }
-            if 2.0 * cross > 0.65 * power {
+            if 2.0 * cross > min_correlation * power {
                 return true;
             }
         }
         false
     }
 
-    fn above_onset(&self, level: f32) -> bool {
+    fn above_onset(&self, level: f32, steady_room: bool) -> bool {
         if level <= self.cfg.min_level_db {
             return false;
         }
@@ -280,20 +281,26 @@ impl Segmenter {
         if above_room > self.cfg.onset_db {
             return true;
         }
+        let margin = if steady_room { 9.0 } else { 7.0 };
         self.dictation
-            && above_room > self.cfg.release_db.max(self.cfg.onset_db - 7.0)
-            && self.varying_voice(level)
+            && above_room > self.cfg.release_db.max(self.cfg.onset_db - margin)
+            && self.varying_voice(level, steady_room)
     }
 
     // A level change by itself could be broadband noise, and a steady hum has pitch too.
-    fn varying_voice(&self, level: f32) -> bool {
+    fn varying_voice(&self, level: f32, steady_room: bool) -> bool {
+        // Steady noise reduces pitch correlation. Look further back for
+        // level changes, but exclude room tone so the leading edge of a
+        // constant hum cannot supply the required variation by itself.
+        let (blocks, correlation) = if steady_room { (6, 0.55) } else { (4, 0.65) };
         let (low, high) = self
             .recent
             .iter()
             .rev()
-            .take(4)
+            .take(blocks)
+            .filter(|&&db| !steady_room || db > self.floor_db + self.cfg.release_db * 0.5)
             .fold((level, level), |(lo, hi), &db| (lo.min(db), hi.max(db)));
-        high - low >= 1.5 && self.voiced(true)
+        high - low >= 1.5 && self.voiced(true, correlation)
     }
 
     fn paused(&self, level: f32) -> bool {
@@ -310,16 +317,17 @@ impl Segmenter {
         !(self.dictation
             && level > self.cfg.min_level_db
             && above_room > self.cfg.release_db - margin
-            && self.varying_voice(level))
+            && self.varying_voice(level, false))
     }
 
-    fn update_floor(&mut self, level: f32) {
+    // Also report whether we have a stable noise floor for a softer onset.
+    fn update_floor(&mut self, level: f32) -> bool {
         if !level.is_finite() || level <= self.cfg.silence_db {
             self.muted_blocks = self.muted_blocks.saturating_add(1);
             if self.muted_blocks >= GATE_BLOCKS && !self.speaking {
                 self.floor_db = self.cfg.silence_db;
             }
-            return;
+            return false;
         }
         // A gate may close and reopen inside the same phrase. Keep its room
         // estimate in that case so returning noise still counts as a pause.
@@ -351,7 +359,7 @@ impl Segmenter {
             // both level variation and voicing so a fan restarting stays quiet.
             // Ignore an outlier at each end, e.g. a partial first block or click.
             let varying = n >= 5 && sorted[n - 2] - sorted[1] >= 3.0;
-            if self.speaking || (varying && self.voiced(false)) {
+            if self.speaking || (varying && self.voiced(false, 0.65)) {
                 self.floor_db = self.cfg.silence_db;
             } else if n >= 2 {
                 self.floor_db = self.floor_db.max(sorted[1]);
@@ -366,6 +374,9 @@ impl Segmenter {
             };
             self.reopening = n < limit;
         }
+        // Require half a second of observations. The 20th and 67th percentiles
+        // should be close together, leaving room for a rising first word.
+        self.dictation && !self.speaking && n >= 50 && sorted[2 * n / 3] - sorted[n / 5] < 3.0
     }
 
     fn process_block(&mut self, block: &[f32], out: &mut Vec<Utterance>) {
@@ -383,7 +394,7 @@ impl Segmenter {
         let energy = (power / n - (sum / n).powi(2)).max(0.0) as f32;
         let level = 10.0 * (energy + 1e-12).log10();
         self.level_db = level;
-        self.update_floor(level);
+        let steady_room = self.update_floor(level);
 
         if self.speaking {
             self.capture.extend_from_slice(block);
@@ -413,7 +424,7 @@ impl Segmenter {
             while self.pre_roll.len() > self.timing.pre_roll_len.max(4 * self.block) {
                 self.pre_roll.pop_front();
             }
-            if self.above_onset(level) {
+            if self.above_onset(level, steady_room) {
                 self.loud_run += 1;
             } else {
                 self.loud_run = 0;
@@ -604,12 +615,50 @@ mod tests {
     }
 
     #[test]
+    fn softer_onset_requires_a_steady_room_and_respects_thresholds() {
+        let room = noise(16_000, 0.01, &mut 45);
+        // A voiced sound alternating between 4 and 7 dB above the room.
+        let voice: Vec<_> = (0..3_200)
+            .map(|i| {
+                let gain = if (i / 480) % 2 == 0 { 0.013 } else { 0.018 };
+                gain * (std::f32::consts::TAU * i as f32 / 80.0).sin()
+            })
+            .collect();
+        for (steady, onset_db, release_db, expected) in [
+            (true, 15.0, 6.0, true),
+            (false, 15.0, 6.0, false),
+            (true, 18.0, 6.0, false),
+            (true, 15.0, 8.0, false),
+        ] {
+            let cfg = SegmenterConfig {
+                onset_db,
+                release_db,
+                ..crate::dictation::dictation_segmenter()
+            };
+            let mut seg = Segmenter::for_dictation(16_000, cfg);
+            let mut found = Vec::new();
+            let mut background = room.clone();
+            if !steady {
+                for sample in &mut background[..8_000] {
+                    *sample *= 2.0;
+                }
+            }
+            seg.push(&background, &mut found);
+            seg.push(&voice, &mut found);
+            assert!(found.is_empty());
+            assert_eq!(seg.speaking(), expected, "{steady} {onset_db} {release_db}");
+        }
+    }
+
+    #[test]
     fn dictation_keeps_quiet_words_in_background_noise() {
         // A second of room noise on either side. At these levels the start
         // of "so I did" and the end of "at any moment" are easy to clip.
-        let cases: [(&[u8], f32); 2] = [
+        let cases: [(&[u8], f32); 4] = [
             (include_bytes!("../tests/data/fellow.wav"), 6.0),
+            (include_bytes!("../tests/data/fellow.wav"), 5.0),
             (include_bytes!("../tests/data/henry.wav"), 3.0),
+            (include_bytes!("../tests/data/henry.wav"), 0.0),
         ];
         for (wav, snr_db) in cases {
             let speech = crate::decode_wav(wav).unwrap().samples;
@@ -632,6 +681,33 @@ mod tests {
                 end >= 16_000 + speech.len() - 3_200,
                 "early end {end} at {snr_db} dB"
             );
+        }
+    }
+
+    #[test]
+    fn long_dictation_keeps_a_short_gap_but_still_ends_on_a_pause() {
+        let mut seed = 41;
+        let room = noise(16_000, 0.001, &mut seed);
+        let mut audio = room.clone();
+        // Leave room tone in the rolling noise estimate throughout the phrase.
+        for _ in 0..18 {
+            audio.extend(noise(6_400, 0.08, &mut seed));
+            audio.extend_from_slice(&room[..1_600]);
+        }
+        audio.extend_from_slice(&room[..1_600]); // 200 ms including the last gap
+        audio.extend(noise(4_800, 0.08, &mut seed));
+        let speech_end = audio.len();
+        audio.extend_from_slice(&room);
+        for packet in [128, 1024] {
+            let mut seg = Segmenter::for_dictation(16_000, crate::dictation::dictation_segmenter());
+            let mut found = vec![];
+            for part in audio.chunks(packet) {
+                seg.push(part, &mut found);
+            }
+            assert!(!seg.speaking());
+            assert_eq!(found.len(), 1);
+            let end = found[0].start_sample as usize + found[0].samples.len();
+            assert_eq!(end - speech_end, 4_800);
         }
     }
 

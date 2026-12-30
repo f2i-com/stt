@@ -57,8 +57,12 @@ pub const HAS_EMBEDDED_MODEL: bool = cfg!(feature = "embedded-model");
 
 #[cfg(all(feature = "embedded-model", not(feature = "small-model")))]
 const EMBEDDED_MODEL_BYTES: &[u8] = include_bytes!("../models/conformer_small_compact.bin");
-#[cfg(feature = "small-model")]
+#[cfg(all(feature = "small-model", not(feature = "australian")))]
 const EMBEDDED_MODEL_BYTES: &[u8] = include_bytes!("../models/conformer_small_6bit.bin");
+#[cfg(all(feature = "australian", not(feature = "australian-mates")))]
+const EMBEDDED_MODEL_BYTES: &[u8] = include_bytes!("../models/conformer_au.bin");
+#[cfg(feature = "australian-mates")]
+const EMBEDDED_MODEL_BYTES: &[u8] = include_bytes!("../models/conformer_au_mates.bin");
 
 #[cfg(feature = "embedded-model")]
 static DEFAULT_CONFORMER: OnceLock<Result<Arc<Conformer>, String>> = OnceLock::new();

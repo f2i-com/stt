@@ -1,17 +1,30 @@
-//! Pruned English trigram model. Only rank competing readings of one word.
-//! No free text generation, insertions or deletions. See tools/export_language_model.py.
+//! Pruned English trigram model. Rank readings supported by the acoustic
+//! decoder. No free text generation. See tools/export_language_model.py.
 
 use super::refine::{fingerprint, index_bytes, search_bucket, search_fingerprint, VOCABULARY};
 
 const WORDS: usize = 32_768;
-const PAIRS: usize = 100_000;
-const TRIPLES: usize = 24_000;
+const REDUCED: bool = cfg!(all(feature = "australian", not(feature = "australian-mates")));
+const PAIRS: usize = if REDUCED {
+    46_000
+} else {
+    100_000
+};
+const TRIPLES: usize = if REDUCED {
+    8_000
+} else {
+    24_000
+};
 const EXTRA: usize = 2_180;
 const RANK_END: usize = VOCABULARY.div_ceil(64) * 10;
 const WORD_END: usize = RANK_END + 4 * EXTRA + 2 * WORDS * 3 / 4;
 const PAIR_END: usize = WORD_END + index_bytes(WORDS, PAIRS) + 2 * PAIRS * 3 / 4;
+#[cfg(any(not(feature = "australian"), feature = "australian-mates"))]
 const MODEL: &[u8; PAIR_END + index_bytes(PAIRS, TRIPLES) + TRIPLES * 3 / 4] =
     include_bytes!("../../models/english_context.bin");
+#[cfg(all(feature = "australian", not(feature = "australian-mates")))]
+const MODEL: &[u8; PAIR_END + index_bytes(PAIRS, TRIPLES) + TRIPLES * 3 / 4] =
+    include_bytes!("../../models/au_context.bin");
 
 type Id = u16;
 const UNKNOWN: Id = Id::MAX;
@@ -90,8 +103,21 @@ fn cost(history: &[Word], next: Word) -> i32 {
     }
 }
 
+pub(super) fn phrase_cost(text: &str) -> i32 {
+    let words: Vec<_> = text.split_whitespace().map(lookup).collect();
+    words
+        .iter()
+        .enumerate()
+        .map(|(i, &word)| cost(&words[..i], word))
+        .sum()
+}
+
+pub(super) fn contains(word: &str) -> bool {
+    word_id(fingerprint(word)).is_some()
+}
+
 pub(super) fn supports_spelling(before: &str, after: &str) -> bool {
-    word_id(fingerprint(before)).is_none() && word_id(fingerprint(after)).is_some()
+    !contains(before) && contains(after)
 }
 
 pub(super) fn supports_split(before: &str, first: &str, second: &str) -> bool {
@@ -119,7 +145,11 @@ pub(super) fn prefers(before: &str, after: &str, hints: &[String], gap: f32) -> 
     let protected = |word: &str| {
         super::refine::negation(word) || hints.iter().any(|h| h.eq_ignore_ascii_case(word))
     };
-    if old[i + 1..] != new[i + 1..] || protected(old[i]) || protected(new[i]) {
+    if old[i + 1..] != new[i + 1..]
+        || protected(old[i])
+        || protected(new[i])
+        || super::refine::conversational(old[i])
+    {
         return false;
     }
     // Only this word and the following two predictions can change. Don't
@@ -142,9 +172,11 @@ pub(super) fn prefers(before: &str, after: &str, hints: &[String], gap: f32) -> 
     window[pos] = replacement;
     // Require strong context, discounting the advantage of a common word.
     // The acoustic gap is in natural log units. A wider gap requires a
-    // proportionally larger language-model margin.
+    // proportionally larger language-model margin. Recovering a suffix
+    // across frames can leave a blank ahead on one frame. Even then a
+    // change still needs support from the surrounding words.
     let gain = baseline - score(&window) - (original.cost - replacement.cost).max(0) / 2;
-    gain as f32 > 16.0 * (1.0 + gap)
+    gain as f32 > 16.0 + 24.0 * gap.max(0.0)
 }
 
 #[cfg(test)]

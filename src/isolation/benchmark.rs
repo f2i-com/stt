@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 const CASES: &str = include_str!("../../tests/data/automatic.tsv");
 const SIMILAR: &str = include_str!("../../tests/data/similar.tsv");
 const CLOSEST: &str = include_str!("../../tests/data/closest.txt");
+const CLOSEST_REPLAY: &str = include_str!("../../tests/data/closest-replay.tsv");
+const TRANSFER: &str = include_str!("../../tests/data/transfer.tsv");
 const ARCTIC: &str = include_str!("../../tests/data/arctic.tsv");
 const ARCTIC_READERS: [&str; 7] = ["awb", "bdl", "jmk", "ksp", "rms", "clb", "slt"];
 
@@ -518,6 +520,9 @@ fn similar_manifest() {
         assert_eq!(reader(a), reader(b));
         assert!(readers.insert(reader(a), group).is_none());
     }
+    let closest: BTreeSet<_> = CLOSEST.lines().collect();
+    assert_eq!(closest.len(), 37);
+    let mut contexts = BTreeMap::new();
     let mut pairs = BTreeSet::new();
     let mut targets = BTreeMap::new();
     let mut turns = [0; 3];
@@ -530,6 +535,9 @@ fn similar_manifest() {
         assert_ne!(a, b);
         assert_eq!(readers[a], readers[b]);
         assert!(pairs.insert((a, b)));
+        if closest.contains(fields[1]) {
+            contexts.insert((a, b), fields[3..].to_vec());
+        }
         *targets.entry(a).or_insert(0) += 1;
         let mut others = 0;
         for id in &fields[1..] {
@@ -542,18 +550,49 @@ fn similar_manifest() {
         assert_eq!(others, 2);
     }
     assert_eq!(pairs.len(), 80);
-    let closest: BTreeSet<_> = CLOSEST.lines().collect();
-    assert_eq!(closest.len(), 37);
-    assert_eq!(
-        SIMILAR
-            .lines()
-            .filter(|row| closest.contains(row.split('\t').nth(1).unwrap()))
-            .count(),
-        closest.len()
-    );
+    assert_eq!(contexts.len(), closest.len());
     assert_eq!(targets.len(), 40);
     assert!(targets.values().all(|&count| count == 2));
     assert_eq!(turns, [28, 26, 26]);
+
+    // Reuse the original ordered pair and exact solo history. Both final
+    // utterances must be fresh across all trials and calibration clips.
+    let mut repeats = BTreeMap::new();
+    for row in CLOSEST_REPLAY.lines() {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert_eq!(fields[0], "same");
+        let pair = (reader(fields[1]), reader(fields[2]));
+        assert_eq!(fields[3..], contexts[&pair]);
+        assert!(used.insert(fields[1]) && used.insert(fields[2]));
+        *repeats.entry(pair).or_insert(0) += 1;
+    }
+    assert_eq!(CLOSEST_REPLAY.lines().count(), 41);
+    assert_eq!(repeats.len(), 25);
+    assert!(repeats.values().all(|&n| n <= 2));
+
+    // These conversations may reuse earlier context, but every final
+    // utterance must be new to all three preceding mixture manifests.
+    let mut unique = BTreeSet::new();
+    let mut turns = [0; 3];
+    for row in TRANSFER.lines() {
+        let fields: Vec<_> = row.split('\t').collect();
+        assert!((6..=8).contains(&fields.len()));
+        assert_eq!(fields[0], "same");
+        turns[fields.len() - 6] += 1;
+        let (a, b) = (reader(fields[1]), reader(fields[2]));
+        assert_ne!(a, b);
+        assert_eq!(readers[a], readers[b]);
+        assert!(used.insert(fields[1]) && used.insert(fields[2]));
+        let mut rivals = 0;
+        for id in &fields[1..] {
+            assert!(unique.insert(*id));
+            assert!(reader(id) == a || reader(id) == b);
+            rivals += usize::from(reader(id) == b);
+        }
+        assert_eq!(rivals, 2);
+    }
+    assert_eq!(turns, [16; 3]);
+    assert_eq!(unique.len(), 288);
 }
 
 // Recompute the original pairing on separate recordings, without inspecting

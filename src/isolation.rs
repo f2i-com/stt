@@ -30,10 +30,14 @@ struct Observation {
 impl Observation {
     const CLEAR_MATCH: f32 = 2.5;
 
+    fn print_similarity(&self, other: &Self) -> f32 {
+        self.print.iter().zip(other.print).map(|(x, y)| x * y).sum()
+    }
+
     // The separator already computes a spectral embedding for each
     // reference. It helps distinguish voices with similar pitch or timbre.
     fn similarity(&self, other: &Self) -> f32 {
-        let cosine: f32 = self.print.iter().zip(other.print).map(|(x, y)| x * y).sum();
+        let cosine = self.print_similarity(other);
         let spectral = separate::similarity(&self.reference, &other.reference);
         cosine + 2. * (self.profile.similarity(&other.profile) + spectral)
     }
@@ -51,11 +55,13 @@ impl Observation {
 
 #[cfg(feature = "speaker-separation")]
 impl Automatic {
+    const SOLO: Range<f32> = 0.0..0.8;
+
     fn observe(&mut self, samples: &[f32]) {
-        self.observe_windows(samples, 3);
+        self.observe_windows(samples, 3, Self::SOLO);
     }
 
-    fn observe_windows(&mut self, samples: &[f32], seconds: usize) {
+    fn observe_windows(&mut self, samples: &[f32], seconds: usize, overlap: Range<f32>) {
         const RATE: usize = SAMPLE_RATE as usize;
         const LIMIT: usize = 32;
         // Spread analysis over long files. Do not split a short phrase or
@@ -76,6 +82,12 @@ impl Automatic {
             }
             previous = Some(range.end);
             let windows = ((turn.len() + RATE * seconds / 2) / (seconds * RATE)).max(1);
+            // A quiet stretch within a long overlap can sound like a
+            // return by one speaker. Only accept a whole unsplit turn
+            // as confirmation, never a window from the mixture itself.
+            if overlap.start >= Self::SOLO.end && windows > 1 {
+                continue;
+            }
             for slice in turn.chunks(turn.len().div_ceil(windows)) {
                 number += 1;
                 if (number - 1) % step != 0 {
@@ -85,7 +97,7 @@ impl Automatic {
                     continue;
                 };
                 let Some((reference, print, clear)) =
-                    separate::Analysis::new(slice).solo_reference()
+                    separate::Analysis::new(slice).window_reference(&overlap)
                 else {
                     continue;
                 };
@@ -128,9 +140,23 @@ impl Automatic {
         self.history
             .iter()
             .any(|x| {
-                x.turn != winner.turn
-                    && x.turn != rival.turn
-                    && winner.similarity(x) > (support + 0.25).max(2.65)
+                if x.turn == winner.turn || x.turn == rival.turn {
+                    return false;
+                }
+                let agreement = winner.similarity(x);
+                // With one clear observation per turn, the voice print can
+                // resolve a narrow lead if it favors the same pair over both
+                // alternatives. Longer histories need the usual margin.
+                agreement > support.max(2.65)
+                    && (agreement > support + 0.25
+                        || self.history.len() == 3
+                            && rival.clear
+                            && x.clear
+                            && winner.print_similarity(x)
+                                > rival
+                                    .print_similarity(winner)
+                                    .max(rival.print_similarity(x))
+                                    + 0.08)
             })
             .then_some(rival)
     }
@@ -150,8 +176,57 @@ impl Automatic {
         // recording with several turns, retry near the verifier's training
         // duration. Keep these observations out of the persistent history.
         let mut retry = Automatic::default();
-        retry.observe_windows(samples, 2);
-        retry.recurring_voice(true)
+        retry.observe_windows(samples, 2, Self::SOLO);
+        retry.recurring_voice(true).or_else(|| {
+            // Two clear turns, a possible return and a separate overlap.
+            // Use the original window length so turn numbers line up.
+            if self.turn < 4 || self.history.len() != 2 {
+                return None;
+            }
+            let mut check = Automatic::default();
+            check.observe_windows(samples, 3, Self::SOLO.end..0.98);
+            self.confirm_return(&check)
+        })
+    }
+
+    // An echo or brief interruption can make a repeat sound like overlap.
+    // A strong match in a separate turn may confirm a clear voice, but
+    // never mix the uncertain audio into either speaker's reference.
+    fn confirm_return(&self, check: &Self) -> Option<Voice> {
+        let (a, b) = (self.history.front()?, self.history.get(1)?);
+        if !a.clear
+            || !b.clear
+            || a.turn == b.turn
+            || a.similarity(b).max(b.similarity(a)) >= Observation::CLEAR_MATCH
+        {
+            return None;
+        }
+        let mut choice: Option<(&Observation, &Observation)> = None;
+        for x in &check.history {
+            if x.turn == a.turn || x.turn == b.turn || x.seconds < 2. {
+                continue;
+            }
+            for (target, rival) in [(a, b), (b, a)] {
+                let score = target.similarity(x).min(x.similarity(target));
+                if score >= 3.25
+                    && score > rival.similarity(x).max(x.similarity(rival)) + 0.6
+                    && target.print_similarity(x) >= 0.65
+                {
+                    if choice.is_some_and(|(v, _)| v.turn != target.turn) {
+                        return None;
+                    }
+                    choice = Some((target, rival));
+                }
+            }
+        }
+        let (target, rival) = choice?;
+        Some(Voice {
+            profile: target.profile.clone(),
+            reference: target.reference,
+            background: Some(rival.reference),
+            print: Some(target.print),
+            overlap_only: true,
+        })
     }
 
     // A single strongly matching pair of clear turns can guide separation
@@ -565,8 +640,12 @@ impl Voice {
                 let target = analysis.estimate(&self.reference);
                 // Local overlap alone can be a false alarm. Require both
                 // voices to have substantial energy before changing the audio.
+                // When only short windows confirm overlap, a partial
+                // interruption can make the weaker voice seem louder.
+                // Require each estimated share to be at least half the other.
+                let min_share = if marginal { 1. / 3. } else { 0.30 };
                 if (marginal || automatic && self.overlap_only)
-                    && !(0.30..=0.70).contains(&target.share)
+                    && !(min_share..=1. - min_share).contains(&target.share)
                 {
                     return Some(Cow::Borrowed(samples));
                 }
@@ -895,6 +974,67 @@ mod tests {
 
     #[cfg(feature = "speaker-separation")]
     #[test]
+    fn uncertain_return_only_confirms_one_distinct_clear_voice() {
+        let [speech, _, other] = clips();
+        let mut anchors = Automatic::default();
+        anchors.observe(&speech);
+        anchors.observe(&other);
+        let mut check = Automatic::default();
+        check.observe(&speech);
+        let x = &mut check.history[0];
+        x.clear = false;
+        x.seconds = 3.;
+        x.reference[0] += 0.01;
+        // Another window from the same turn cannot establish recurrence.
+        assert!(anchors.confirm_return(&check).is_none());
+        check.history[0].turn = 3;
+        let voice = anchors.confirm_return(&check).unwrap();
+        assert!(voice.overlap_only);
+        assert_eq!(voice.reference, anchors.history[0].reference);
+        assert_eq!(voice.background, Some(anchors.history[1].reference));
+        assert_eq!(voice.print, Some(anchors.history[0].print));
+        assert!(matches!(
+            voice.select_mode(&other, true),
+            Some(Cow::Borrowed(_))
+        ));
+
+        check.history[0].seconds = 1.5;
+        assert!(anchors.confirm_return(&check).is_none());
+        check.history[0].seconds = 3.;
+        anchors.history[1].clear = false;
+        assert!(anchors.confirm_return(&check).is_none());
+        anchors.history[1].clear = true;
+        // Conflicting returns give neither reader priority.
+        check.observe(&other);
+        check.history[1].turn = 4;
+        check.history[1].clear = false;
+        check.history[1].seconds = 3.;
+        assert!(anchors.confirm_return(&check).is_none());
+    }
+
+    #[cfg(feature = "speaker-separation")]
+    #[test]
+    fn confirmation_does_not_split_a_long_mixture_into_returns() {
+        let [_, a, b] = clips();
+        let energy = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
+        let gain = (energy(&a) / energy(&b)).sqrt();
+        let mixed: Vec<_> = a
+            .iter()
+            .zip(b.iter().cycle())
+            .map(|(x, y)| x + gain * y)
+            .collect();
+        // Include even strong overlaps here to isolate the whole-turn check.
+        let mut evidence = Automatic::default();
+        evidence.observe_windows(&mixed, 3, Automatic::SOLO.end..1.01);
+        assert_eq!(evidence.history.len(), 1);
+        let mut long = Automatic::default();
+        long.observe_windows(&mixed.repeat(3), 3, Automatic::SOLO.end..1.01);
+        assert_eq!(long.turn, 1);
+        assert!(long.history.is_empty());
+    }
+
+    #[cfg(feature = "speaker-separation")]
+    #[test]
     fn tentative_rival_needs_a_separate_return() {
         let [speech, _, other] = clips();
         let mut history = Automatic::default();
@@ -910,6 +1050,36 @@ mod tests {
         assert_eq!(voice.background, Some(rival));
         // Matching windows of one turn must not count as a second appearance.
         history.history[2].turn = history.history[0].turn;
+        assert!(history.secondary_reference(&history.history[0]).is_none());
+    }
+
+    #[cfg(feature = "speaker-separation")]
+    #[test]
+    fn a_narrow_lead_needs_a_distinct_voice_print() {
+        let [speech, _, _] = clips();
+        let mut history = Automatic::default();
+        // The middle turn is spectrally closer to the first. The last
+        // turn has the strongest voice-print match and a small overall lead.
+        let scores = [(1., 1.), (0.75, 0.64), (0.70, 0.80)];
+        for (i, (spectrum, print)) in scores.into_iter().enumerate() {
+            history.observe(&speech);
+            let x = history.history.back_mut().unwrap();
+            x.clear = true;
+            x.print.fill(0.);
+            x.reference.fill(0.);
+            x.print[0] = print;
+            x.reference[0] = spectrum;
+            x.print[i + 1] = (1. - print * print).sqrt();
+            x.reference[i + 1] = (1. - spectrum * spectrum).sqrt();
+        }
+        let rival = || history.secondary_reference(&history.history[0]);
+        assert_eq!(rival().unwrap().turn, history.history[1].turn);
+
+        // A near tie in both measures must still abstain.
+        history.history[1].print[0] = 0.75;
+        history.history[1].print[2] = (1. - 0.75_f32.powi(2)).sqrt();
+        history.history[1].reference = history.history[2].reference;
+        history.history[1].reference.swap(2, 3);
         assert!(history.secondary_reference(&history.history[0]).is_none());
     }
 

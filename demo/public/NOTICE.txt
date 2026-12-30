@@ -3,9 +3,12 @@ Copyright 2026 Website Live Pty Ltd
 
 STT, the speech recognition engine
   Copyright 2026 f2i.com. Apache License 2.0. https://github.com/f2i-com/stt
-  The speech model is a compressed conversion of NVIDIA's stt_en_conformer_ctc_small, CC BY 4.0,
+  All speech models are compressed versions of NVIDIA's stt_en_conformer_ctc_small, CC BY 4.0,
   and the word list is filtered from david47k's top-english-wordlists, CC BY 3.0.
-  Every source and change is in model-credits.md.
+  Nano and Large were further trained with Australian English speech. Keep model-credits.md
+  and the additional credits in docs/dialogue-credits.md, docs/modern-credits.md,
+  docs/local-credits.md and docs/mates-credits.md with distributions.
+  The training and evaluation sources retain their individual licences.
 
 TTS, the speech synthesis engine and its voices
   Copyright 2026 f2i.com. Apache License 2.0. https://github.com/f2i-com/tts
@@ -16,8 +19,10 @@ The speech-to-speech demo and its characters
   From https://github.com/f2i-com/tts and https://github.com/f2i-com/bot. Copyright 2026 f2i.com.
   Apache License 2.0. The avatars' own NOTICE is in the speech-demo folder, under avatars.
 
-Sample recording
-  LibriSpeech test-clean 61-70968-0048, by Vassil Panayotov, CC BY 4.0. See sample-credits.md.
+Sample recordings
+  LibriSpeech test-clean 61-70968-0048, by Vassil Panayotov, CC BY 4.0.
+  MInDS-14, Gerz et al. (2021), PolyAI, CC BY 4.0. The Australian enquiry was trimmed
+  to four seconds and resampled to 16 kHz. See sample-credits.md for source details.
 
 Atkinson Hyperlegible Next and Mono
   SIL Open Font License 1.1, in fonts/LICENSE-next.txt and fonts/LICENSE-mono.txt.

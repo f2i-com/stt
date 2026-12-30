@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#07493a">
+<meta name="theme-color" content="#053e35">
 <title>STT: private speech to text in your browser</title>
 <meta name="description" content="Turn speech into text in your browser. STT transcribes English from a microphone or a recording, learns your voice commands, and keeps your audio on your device.">
 <link rel="canonical" href="https://stt.computer/">
@@ -24,45 +24,40 @@
 <link rel="stylesheet" href="./styles.css">
 <link rel="stylesheet" href="./speech-demo/demo.css">
 <script type="application/ld+json">
-{"@context":"https://schema.org","@type":"WebApplication","name":"STT","url":"https://stt.computer/","description":"Turn speech into text in your browser. STT transcribes English from a microphone or a recording, learns your voice commands, and keeps your audio on your device.","applicationCategory":"MultimediaApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly","softwareVersion":"1.3.0","inLanguage":"en","image":"https://stt.computer/img/share.jpg","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"AUD"},"publisher":{"@type":"Organization","name":"F2i","legalName":"Website Live Pty Ltd","url":"https://f2i.com/"}}
+{"@context":"https://schema.org","@type":"WebApplication","name":"STT","url":"https://stt.computer/","description":"Turn speech into text in your browser. STT transcribes English from a microphone or a recording, learns your voice commands, and keeps your audio on your device.","applicationCategory":"MultimediaApplication","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly","softwareVersion":"1.4.0","inLanguage":"en","image":"https://stt.computer/img/share.jpg","license":"https://www.apache.org/licenses/LICENSE-2.0","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"AUD"},"publisher":{"@type":"Organization","name":"F2i","legalName":"Website Live Pty Ltd","url":"https://f2i.com/"}}
 </script>
 </head>
 <body>
-<a class="skip" href="#studio">Skip to the studio</a>
+<a class="skip" href="#studio">Skip to the playground</a>
 <header class="field">
   <div class="wrap">
     <div class="sh-bar">
       <a class="sh-name" href="./"><img src="./img/icon.svg" alt="" width="36" height="36"><span>STT</span></a>
       <a class="sh-companion" href="https://tts.computer/"><b>TTS</b> <span>Text to speech</span></a>
       <nav class="sh-nav" aria-label="Main">
-        <a href="#studio">Studio</a>
+        <a href="#studio">Playground</a>
         <button class="sh-toggle" type="button" aria-expanded="false" aria-controls="siteMenu">Menu</button>
         <div class="sh-menu" id="siteMenu">
           <a href="#speech-to-speech">Speech-to-speech</a>
-          <a href="#use">Use it</a>
-          <a href="#questions">Questions</a>
-          <a href="https://github.com/f2i-com/stt">GitHub</a>
-          <button id="themeBtn" type="button" title="Switch between automatic, light and dark">Theme: Auto</button>
+          <a href="#use">Developers</a>
+          <a href="#questions">FAQ</a>
+          <a href="https://github.com/f2i-com/stt">GitHub <svg class="icon i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></a>
+          <button id="themeBtn" type="button" title="Switch between automatic, light and dark" aria-label="Theme, automatic"><svg class="icon i-theme" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor"/></svg></button>
         </div>
       </nav>
     </div>
 
-    <div class="intro">
-      <h1>Speech to text that stays on your device</h1>
-      <div>
-        <p>STT writes down spoken English inside your browser. The speech model and everything it needs fit in one 12 MB file, so there’s no account and nothing to upload.</p>
-        <div class="actions">
-          <a class="button" href="#studio">Open the studio</a>
-          <a class="button plain" href="#speech-to-speech">Try speech-to-speech</a>
-        </div>
-      </div>
-    </div>
 
-    <figure class="heard">
-      <div class="wave">
-        <svg viewBox="0 0 173 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 46.13h.55v7.74h-.55zM1 46.48h.55v7.046h-.55zM2 46.51h.55v6.985h-.55zM3 46.86h.55v6.285h-.55zM4 46.51h.55v6.985h-.55zM5 46.98h.55v6.03h-.55zM6 47.02h.55v5.966h-.55zM7 46.91h.55v6.171h-.55zM8 47.03h.55v5.941h-.55zM9 46.83h.55v6.336h-.55zM10 46.94h.55v6.12h-.55zM11 47.16h.55v5.682h-.55zM12 47.68h.55v4.644h-.55zM13 47.04h.55v5.915h-.55zM14 46.82h.55v6.361h-.55zM15 41.9h.55v16.19h-.55zM16 36.08h.55v27.84h-.55zM17 30.21h.55v39.58h-.55zM18 25.87h.55v48.26h-.55zM19 26.43h.55v47.13h-.55zM20 37.38h.55v25.24h-.55zM21 39.8h.55v20.39h-.55zM22 25.32h.55v49.36h-.55zM23 25.45h.55v49.09h-.55zM24 27.95h.55v44.11h-.55zM25 36.75h.55v26.5h-.55zM26 34.79h.55v30.41h-.55zM27 32.97h.55v34.06h-.55zM28 23.01h.55v53.97h-.55zM29 21h.55v58h-.55zM30 5.707h.55v88.59h-.55zM31 2h.55v96h-.55zM32 10.56h.55v78.88h-.55zM33 28.8h.55v42.41h-.55zM34 32.24h.55v35.53h-.55zM35 32.67h.55v34.67h-.55zM36 33.67h.55v32.65h-.55zM37 35.18h.55v29.63h-.55zM38 33.96h.55v32.08h-.55zM39 30.54h.55v38.91h-.55zM40 29.18h.55v41.65h-.55zM41 32.35h.55v35.29h-.55zM42 31.87h.55v36.26h-.55zM43 30.56h.55v38.88h-.55zM44 29.25h.55v41.51h-.55zM45 33.33h.55v33.33h-.55zM46 38.96h.55v22.08h-.55zM47 36.9h.55v26.2h-.55zM48 35.4h.55v29.19h-.55zM49 29.29h.55v41.41h-.55zM50 17.41h.55v65.18h-.55zM51 13.64h.55v72.73h-.55zM52 14.28h.55v71.43h-.55zM53 11.63h.55v76.75h-.55zM54 19.69h.55v60.62h-.55zM55 42.41h.55v15.18h-.55zM56 41.52h.55v16.96h-.55zM57 45.31h.55v9.381h-.55zM58 41.5h.55v17h-.55zM59 39.44h.55v21.13h-.55zM60 27.94h.55v44.13h-.55zM61 24.89h.55v50.22h-.55zM62 17.71h.55v64.58h-.55zM63 25.99h.55v48.03h-.55zM64 46.51h.55v6.985h-.55zM65 46.62h.55v6.762h-.55zM66 46.88h.55v6.247h-.55zM67 30.89h.55v38.21h-.55zM68 26.53h.55v46.94h-.55zM69 38.24h.55v23.52h-.55zM70 36.1h.55v27.8h-.55zM71 40.37h.55v19.25h-.55zM72 23.6h.55v52.8h-.55zM73 17.25h.55v65.51h-.55zM74 16.56h.55v66.89h-.55zM75 23.14h.55v53.71h-.55zM76 21.87h.55v56.25h-.55zM77 30.51h.55v38.98h-.55zM78 37.73h.55v24.55h-.55zM79 41.31h.55v17.38h-.55zM80 45.84h.55v8.312h-.55zM81 47.46h.55v5.09h-.55zM82 47.43h.55v5.143h-.55zM83 29.54h.55v40.92h-.55zM84 39.14h.55v21.72h-.55zM85 25.92h.55v48.16h-.55zM86 45.75h.55v8.5h-.55zM87 27.19h.55v45.63h-.55zM88 33.34h.55v33.31h-.55zM89 46.45h.55v7.108h-.55zM90 42.68h.55v14.64h-.55zM91 32.73h.55v34.54h-.55zM92 28.91h.55v42.19h-.55zM93 31.62h.55v36.76h-.55zM94 32.3h.55v35.4h-.55zM95 34.14h.55v31.71h-.55zM96 38.55h.55v22.9h-.55zM97 41.62h.55v16.75h-.55zM98 40.74h.55v18.51h-.55zM99 41.66h.55v16.67h-.55zM100 38.21h.55v23.58h-.55zM101 35.09h.55v29.83h-.55zM102 33.62h.55v32.75h-.55zM103 31.15h.55v37.7h-.55zM104 38.7h.55v22.59h-.55zM105 29.74h.55v40.52h-.55zM106 32.32h.55v35.36h-.55zM107 33.74h.55v32.53h-.55zM108 42.31h.55v15.39h-.55zM109 43.57h.55v12.86h-.55zM110 41.32h.55v17.36h-.55zM111 46.91h.55v6.183h-.55zM112 28.03h.55v43.93h-.55zM113 27.09h.55v45.81h-.55zM114 31.96h.55v36.07h-.55zM115 23.27h.55v53.45h-.55zM116 24.53h.55v50.95h-.55zM117 35.43h.55v29.14h-.55zM118 46.34h.55v7.316h-.55zM119 47.91h.55v4.174h-.55zM120 47.18h.55v5.643h-.55zM121 38.19h.55v23.63h-.55zM122 33.27h.55v33.46h-.55zM123 44.66h.55v10.68h-.55zM124 33.24h.55v33.51h-.55zM125 35.23h.55v29.54h-.55zM126 28.36h.55v43.28h-.55zM127 21.32h.55v57.36h-.55zM128 22.55h.55v54.91h-.55zM129 24.19h.55v51.62h-.55zM130 21.43h.55v57.14h-.55zM131 36.47h.55v27.06h-.55zM132 36.65h.55v26.71h-.55zM133 35.55h.55v28.91h-.55zM134 35h.55v30.01h-.55zM135 34.41h.55v31.18h-.55zM136 36.59h.55v26.83h-.55zM137 37.54h.55v24.93h-.55zM138 37.52h.55v24.96h-.55zM139 37.47h.55v25.05h-.55zM140 41.86h.55v16.27h-.55zM141 39.66h.55v20.69h-.55zM142 42.75h.55v14.49h-.55zM143 43.61h.55v12.78h-.55zM144 39.77h.55v20.47h-.55zM145 40.15h.55v19.69h-.55zM146 39.54h.55v20.92h-.55zM147 36.66h.55v26.69h-.55zM148 36.97h.55v26.07h-.55zM149 35.06h.55v29.88h-.55zM150 32.44h.55v35.11h-.55zM151 34.52h.55v30.96h-.55zM152 33.36h.55v33.28h-.55zM153 30.08h.55v39.84h-.55zM154 33.9h.55v32.21h-.55zM155 36.37h.55v27.27h-.55zM156 36.58h.55v26.84h-.55zM157 43.91h.55v12.18h-.55zM158 43.75h.55v12.5h-.55zM159 42.46h.55v15.07h-.55zM160 46.58h.55v6.849h-.55zM161 37.38h.55v25.25h-.55zM162 46.66h.55v6.675h-.55zM163 35.25h.55v29.5h-.55zM164 46.9h.55v6.209h-.55zM165 46.88h.55v6.247h-.55zM166 45.2h.55v9.61h-.55zM167 44.95h.55v10.11h-.55zM168 46.37h.55v7.267h-.55zM169 47.04h.55v5.915h-.55zM170 47.03h.55v5.941h-.55zM171 32.06h.55v35.89h-.55zM172 35.78h.55v28.45h-.55z"/></svg>
-        <svg viewBox="0 0 173 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 46.13h.55v7.74h-.55zM1 46.48h.55v7.046h-.55zM2 46.51h.55v6.985h-.55zM3 46.86h.55v6.285h-.55zM4 46.51h.55v6.985h-.55zM5 46.98h.55v6.03h-.55zM6 47.02h.55v5.966h-.55zM7 46.91h.55v6.171h-.55zM8 47.03h.55v5.941h-.55zM9 46.83h.55v6.336h-.55zM10 46.94h.55v6.12h-.55zM11 47.16h.55v5.682h-.55zM12 47.68h.55v4.644h-.55zM13 47.04h.55v5.915h-.55zM14 46.82h.55v6.361h-.55zM15 41.9h.55v16.19h-.55zM16 36.08h.55v27.84h-.55zM17 30.21h.55v39.58h-.55zM18 25.87h.55v48.26h-.55zM19 26.43h.55v47.13h-.55zM20 37.38h.55v25.24h-.55zM21 39.8h.55v20.39h-.55zM22 25.32h.55v49.36h-.55zM23 25.45h.55v49.09h-.55zM24 27.95h.55v44.11h-.55zM25 36.75h.55v26.5h-.55zM26 34.79h.55v30.41h-.55zM27 32.97h.55v34.06h-.55zM28 23.01h.55v53.97h-.55zM29 21h.55v58h-.55zM30 5.707h.55v88.59h-.55zM31 2h.55v96h-.55zM32 10.56h.55v78.88h-.55zM33 28.8h.55v42.41h-.55zM34 32.24h.55v35.53h-.55zM35 32.67h.55v34.67h-.55zM36 33.67h.55v32.65h-.55zM37 35.18h.55v29.63h-.55zM38 33.96h.55v32.08h-.55zM39 30.54h.55v38.91h-.55zM40 29.18h.55v41.65h-.55zM41 32.35h.55v35.29h-.55zM42 31.87h.55v36.26h-.55zM43 30.56h.55v38.88h-.55zM44 29.25h.55v41.51h-.55zM45 33.33h.55v33.33h-.55zM46 38.96h.55v22.08h-.55zM47 36.9h.55v26.2h-.55zM48 35.4h.55v29.19h-.55zM49 29.29h.55v41.41h-.55zM50 17.41h.55v65.18h-.55zM51 13.64h.55v72.73h-.55zM52 14.28h.55v71.43h-.55zM53 11.63h.55v76.75h-.55zM54 19.69h.55v60.62h-.55zM55 42.41h.55v15.18h-.55zM56 41.52h.55v16.96h-.55zM57 45.31h.55v9.381h-.55zM58 41.5h.55v17h-.55zM59 39.44h.55v21.13h-.55zM60 27.94h.55v44.13h-.55zM61 24.89h.55v50.22h-.55zM62 17.71h.55v64.58h-.55zM63 25.99h.55v48.03h-.55zM64 46.51h.55v6.985h-.55zM65 46.62h.55v6.762h-.55zM66 46.88h.55v6.247h-.55zM67 30.89h.55v38.21h-.55zM68 26.53h.55v46.94h-.55zM69 38.24h.55v23.52h-.55zM70 36.1h.55v27.8h-.55zM71 40.37h.55v19.25h-.55zM72 23.6h.55v52.8h-.55zM73 17.25h.55v65.51h-.55zM74 16.56h.55v66.89h-.55zM75 23.14h.55v53.71h-.55zM76 21.87h.55v56.25h-.55zM77 30.51h.55v38.98h-.55zM78 37.73h.55v24.55h-.55zM79 41.31h.55v17.38h-.55zM80 45.84h.55v8.312h-.55zM81 47.46h.55v5.09h-.55zM82 47.43h.55v5.143h-.55zM83 29.54h.55v40.92h-.55zM84 39.14h.55v21.72h-.55zM85 25.92h.55v48.16h-.55zM86 45.75h.55v8.5h-.55zM87 27.19h.55v45.63h-.55zM88 33.34h.55v33.31h-.55zM89 46.45h.55v7.108h-.55zM90 42.68h.55v14.64h-.55zM91 32.73h.55v34.54h-.55zM92 28.91h.55v42.19h-.55zM93 31.62h.55v36.76h-.55zM94 32.3h.55v35.4h-.55zM95 34.14h.55v31.71h-.55zM96 38.55h.55v22.9h-.55zM97 41.62h.55v16.75h-.55zM98 40.74h.55v18.51h-.55zM99 41.66h.55v16.67h-.55zM100 38.21h.55v23.58h-.55zM101 35.09h.55v29.83h-.55zM102 33.62h.55v32.75h-.55zM103 31.15h.55v37.7h-.55zM104 38.7h.55v22.59h-.55zM105 29.74h.55v40.52h-.55zM106 32.32h.55v35.36h-.55zM107 33.74h.55v32.53h-.55zM108 42.31h.55v15.39h-.55zM109 43.57h.55v12.86h-.55zM110 41.32h.55v17.36h-.55zM111 46.91h.55v6.183h-.55zM112 28.03h.55v43.93h-.55zM113 27.09h.55v45.81h-.55zM114 31.96h.55v36.07h-.55zM115 23.27h.55v53.45h-.55zM116 24.53h.55v50.95h-.55zM117 35.43h.55v29.14h-.55zM118 46.34h.55v7.316h-.55zM119 47.91h.55v4.174h-.55zM120 47.18h.55v5.643h-.55zM121 38.19h.55v23.63h-.55zM122 33.27h.55v33.46h-.55zM123 44.66h.55v10.68h-.55zM124 33.24h.55v33.51h-.55zM125 35.23h.55v29.54h-.55zM126 28.36h.55v43.28h-.55zM127 21.32h.55v57.36h-.55zM128 22.55h.55v54.91h-.55zM129 24.19h.55v51.62h-.55zM130 21.43h.55v57.14h-.55zM131 36.47h.55v27.06h-.55zM132 36.65h.55v26.71h-.55zM133 35.55h.55v28.91h-.55zM134 35h.55v30.01h-.55zM135 34.41h.55v31.18h-.55zM136 36.59h.55v26.83h-.55zM137 37.54h.55v24.93h-.55zM138 37.52h.55v24.96h-.55zM139 37.47h.55v25.05h-.55zM140 41.86h.55v16.27h-.55zM141 39.66h.55v20.69h-.55zM142 42.75h.55v14.49h-.55zM143 43.61h.55v12.78h-.55zM144 39.77h.55v20.47h-.55zM145 40.15h.55v19.69h-.55zM146 39.54h.55v20.92h-.55zM147 36.66h.55v26.69h-.55zM148 36.97h.55v26.07h-.55zM149 35.06h.55v29.88h-.55zM150 32.44h.55v35.11h-.55zM151 34.52h.55v30.96h-.55zM152 33.36h.55v33.28h-.55zM153 30.08h.55v39.84h-.55zM154 33.9h.55v32.21h-.55zM155 36.37h.55v27.27h-.55zM156 36.58h.55v26.84h-.55zM157 43.91h.55v12.18h-.55zM158 43.75h.55v12.5h-.55zM159 42.46h.55v15.07h-.55zM160 46.58h.55v6.849h-.55zM161 37.38h.55v25.25h-.55zM162 46.66h.55v6.675h-.55zM163 35.25h.55v29.5h-.55zM164 46.9h.55v6.209h-.55zM165 46.88h.55v6.247h-.55zM166 45.2h.55v9.61h-.55zM167 44.95h.55v10.11h-.55zM168 46.37h.55v7.267h-.55zM169 47.04h.55v5.915h-.55zM170 47.03h.55v5.941h-.55zM171 32.06h.55v35.89h-.55zM172 35.78h.55v28.45h-.55z"/></svg>
+    <div class="intro">
+      <div class="pitch">
+        <h1>Speech to text.<br><span>On your device.</span></h1>
+        <p>Transcribe English in your browser. Your audio stays private, with no account or uploads.</p>
       </div>
+      <figure class="heard">
+        <div class="wave">
+          <canvas aria-hidden="true"></canvas>
+          <button type="button" id="playRecording" aria-label="Play the recording" title="Play the recording" disabled><svg class="icon i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 11 7-11 7z" fill="currentColor"/></svg><svg class="icon i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg></button>
+        </div>
       <ol class="words">
           <li data-at="0.20"><b>and</b> <small>0.20</small></li>
           <li data-at="0.36"><b>henry</b> <small>0.36</small></li>
@@ -74,66 +69,64 @@
           <li data-at="1.92"><b>any</b> <small>1.92</small></li>
           <li data-at="2.24"><b>moment</b> <small>2.24</small></li>
       </ol>
-      <figcaption><button type="button" hidden>Play the recording</button> <span>A real recording, and what STT heard.</span></figcaption>
-    </figure>
+        <figcaption class="sr-only">Sample recording with word times in seconds</figcaption>
+      </figure>
+    </div>
   </div>
 </header>
 
 <main>
-  <section class="studio" id="studio">
+  <section class="studio" id="studio" aria-labelledby="studioTitle">
     <div class="wrap">
-      <div class="studio-head">
-        <div>
-          <h2>Try it now</h2>
-          <p class="lead">Speak, or give it a recording. Your audio never leaves this page. You can also <a href="#speech-to-speech">try speech-to-speech</a> and hear your words in another voice.</p>
-        </div>
-        <p class="state" role="status"><span class="brand-dot" id="brandDot"></span><span id="state">Loading the speech model…</span></p>
-      </div>
-      <noscript><p class="no-js">STT runs in your browser, so it needs JavaScript. Turn it on and reload this page.</p></noscript>
-
-      <div class="desk">
-        <div id="dropPanel" role="group" aria-label="Transcript">
-          <div class="seg" role="group" aria-label="What to listen for">
-            <button type="button" id="modeDictationBtn" class="active" title="Write down everything">Dictation</button>
-            <button type="button" id="modeCommandsBtn" title="Listen only for commands you’ve taught">Commands</button>
-            <button type="button" id="modeBothBtn" title="Match your commands, and write down everything else">Hybrid</button>
-          </div>
-          <div class="row transport">
-            <button type="button" id="micBtn" class="primary" disabled>● Start Microphone</button>
-            <button type="button" id="sampleBtn" disabled>Try the sample</button>
-            <label class="file-btn">Choose a file<input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac" hidden></label>
-          </div>
-          <div class="status-line" id="statusLine"><span id="statusText">Loading the speech model…</span><span id="speedStat"></span></div>
-          <div class="meter">
-            <canvas id="meterCanvas" width="720" height="76"></canvas>
-            <div><span id="meterState">MIC IDLE</span><span id="meterDb">level — dB</span></div>
-          </div>
-          <div id="transcript" class="transcript-box" tabindex="0" role="region" aria-label="Transcript text"></div>
-          <div id="wordChips" class="word-chips"></div>
-          <div class="row tools">
-            <button type="button" id="copyBtn" class="sm">Copy</button>
-            <button type="button" id="downloadTxtBtn" class="sm">Save as text</button>
-            <button type="button" id="clearBtn" class="sm">Clear</button>
+      <noscript>Turn on JavaScript to transcribe speech in your browser.</noscript>
+      <div class="desk" id="dropPanel">
+        <div class="studio-head">
+          <h2 id="studioTitle">Playground</h2>
+          <span class="state" role="status"><span class="brand-dot" id="brandDot"></span><span id="state">Loading…</span></span>
+          <div class="model-pick" role="group" aria-label="Speech recognition model">
+            <button type="button" data-choice="nano" aria-pressed="false" title="Smaller download"><svg class="icon i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-8z"/></svg> Nano <small>9.92 MB</small></button>
+            <button type="button" data-choice="large" aria-pressed="true" title="Higher accuracy on Australian calls"><svg class="icon i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg> Large <small>19.23 MB</small></button>
           </div>
         </div>
-
-        <div class="side">
-          <h3>Voice commands</h3>
-          <div class="heard-card">
-            <div id="heardLabel" class="heard-label muted">Teach STT a phrase of your own</div>
-            <div id="heardMeta" class="heard-meta">Type it, click Teach, then say it. Two or three examples work best.</div>
+        <div class="workspace">
+          <div class="toolbar">
+            <div class="seg" role="group" aria-label="What to listen for">
+              <button type="button" id="modeDictationBtn" aria-pressed="true" class="active" title="Write down everything"><svg class="icon i-text" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7V4h18v3M12 4v16m-4 0h8"/></svg> Dictation</button>
+              <button type="button" id="modeCommandsBtn" aria-pressed="false" title="Listen for taught voice commands"><svg class="icon i-cmd" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M7 9l3 3-3 3m6 0h4"/></svg> Commands</button>
+              <button type="button" id="modeBothBtn" aria-pressed="false" title="Match commands and transcribe other speech"><svg class="icon i-mix" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3c4 0 6 10 11 10h4m-3-3 3 3-3 3M3 17h3c2 0 3-1 4-2m4-6c1-1 2-2 4-2h3m-3-3 3 3-3 3"/></svg> Hybrid</button>
+            </div>
+            <button type="button" id="options" title="Settings" aria-label="Settings" aria-expanded="false" aria-controls="preferences"><svg class="icon i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg> <span>Settings</span></button>
           </div>
-          <form id="teachForm" class="row teach">
-            <input type="text" id="teachInput" aria-label="Command phrase" placeholder="Such as “lights on”" autocomplete="off" maxlength="60">
-            <button type="submit" id="teachBtn" class="primary" disabled>Teach</button>
-          </form>
-          <ul id="cmdList" class="cmd-list"></ul>
-          <div class="row">
-            <button type="button" id="exportCmdsBtn" class="sm">Export</button>
-            <label class="file-btn sm">Import<input type="file" id="importCmdsInput" accept=".sttcmds,.bin" hidden></label>
-            <button type="button" id="forgetCmdsBtn" class="sm">Forget all</button>
-          </div>
-
+          <div id="preferences" class="side" hidden>
+            <details id="hints">
+              <summary><span>Word hints</span><span id="hintCount" class="badge">Off</span></summary>
+              <div class="fold">
+                <form id="hintForm">
+                  <label for="wordHints">Names or terms, separated by commas</label>
+                  <div class="row teach">
+                    <input type="text" id="wordHints" placeholder="e.g. Matilda, servo" autocomplete="off" spellcheck="false">
+                    <button type="submit" id="applyHints" class="sm primary" disabled>Apply</button>
+                  </div>
+                  <div class="row">
+                    <button type="button" id="addSlang" class="sm" disabled>Add Aussie slang</button>
+                    <button type="button" id="clearHints" class="sm" disabled>Clear hints</button>
+                  </div>
+                  <p id="hintStatus" role="status">Only add words you expect to hear. Reloading clears your hints.</p>
+                </form>
+              </div>
+            </details>
+            <details id="accuracy">
+              <summary><span>Check accuracy</span></summary>
+              <div class="fold">
+                <label for="reference">Enter what was said, including repeated words and fillers like “um”.</label>
+                <textarea id="reference" rows="3" placeholder="Reference transcript" autocomplete="off" spellcheck="false"></textarea>
+                <div class="row">
+                  <button type="button" id="checkWords" class="sm primary">Check accuracy</button>
+                  <button type="button" id="clearReference" class="sm">Clear reference</button>
+                </div>
+                <p id="accuracyResult" role="status"></p>
+              </div>
+            </details>
           <details>
             <summary><span>Voice filter</span><span class="badge" id="voiceBadge">Off</span></summary>
             <div class="fold">
@@ -163,11 +156,11 @@
             </div>
           </details>
 
-          <details>
+          <details id="compute" hidden>
             <summary><span>Graphics card</span><span class="badge" id="fileBackend" role="status">CPU</span></summary>
             <div class="fold">
               <label class="check"><input type="checkbox" id="preferGpu" aria-describedby="computeNote" disabled><span>Use WebGPU for WAV files and the sample</span></label>
-              <p id="computeNote">STT goes back to the processor if WebGPU isn’t available. The microphone and voice filter always use the processor. <a href="https://github.com/f2i-com/stt/blob/v1.2.0/docs/webgpu.md">WebGPU guide</a></p>
+              <p id="computeNote">STT goes back to the processor if WebGPU isn’t available. The microphone and voice filter always use the processor. <a href="https://github.com/f2i-com/stt/blob/main/docs/webgpu.md">WebGPU guide</a></p>
             </div>
           </details>
 
@@ -178,7 +171,52 @@
               <div id="log" class="log-box" tabindex="0" role="region" aria-label="Activity log"></div>
             </div>
           </details>
+          </div>
+          <div id="commands" hidden>
+          <h3>Voice commands</h3>
+          <div class="heard-card">
+            <div id="heardLabel" class="heard-label muted">Teach STT a phrase of your own</div>
+            <div id="heardMeta" class="heard-meta">Type it, click Teach, then say it. Two or three examples work best.</div>
+          </div>
+          <form id="teachForm" class="row teach">
+            <input type="text" id="teachInput" aria-label="Command phrase" placeholder="Such as “lights on”" autocomplete="off" maxlength="60">
+            <button type="submit" id="teachBtn" class="primary" disabled>Teach</button>
+          </form>
+          <ul id="cmdList" class="cmd-list"></ul>
+          <div class="row">
+            <button type="button" id="exportCmdsBtn" class="sm">Export</button>
+            <label class="file-btn sm">Import<input type="file" id="importCmdsInput" accept=".sttcmds,.bin" hidden></label>
+            <button type="button" id="forgetCmdsBtn" class="sm">Forget all</button>
+          </div>
+
+          </div>
+          <div id="transcript" class="transcript-box" tabindex="0" role="region" aria-label="Transcript text" aria-live="polite"></div>
+          <div class="meter" hidden>
+            <canvas id="meterCanvas" width="960" height="90"></canvas>
+            <div><span id="meterState">MIC IDLE</span><span id="meterDb">level — dB</span></div>
+          </div>
+          <details class="timings" hidden>
+            <summary><span>Word timings and confidence</span></summary>
+            <div id="wordChips" class="word-chips"></div>
+          </details>
+          <div class="tools">
+            <span id="wordCount">0 words</span>
+            <span id="speedStat"></span>
+            <div class="edit">
+              <button type="button" id="copyBtn" title="Copy transcript" aria-label="Copy transcript" disabled><svg class="icon i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5v-.5A1.5 1.5 0 0 0 14.5 3h-10A1.5 1.5 0 0 0 3 4.5v10A1.5 1.5 0 0 0 4.5 16H5"/></svg><svg class="icon i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 12 5 5 11-11"/></svg></button>
+              <button type="button" id="downloadTxtBtn" title="Download text" aria-label="Download text" disabled><svg class="icon i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v13M7 11l5 5 5-5"/></svg></button>
+              <button type="button" id="clearBtn" title="Clear transcript" aria-label="Clear transcript" disabled><svg class="icon i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18m-12 0V3h6v3m-9 0 1 15h10l1-15M10 10v7m4-7v7"/></svg></button>
+            </div>
+          </div>
         </div>
+        <div class="transport">
+          <button type="button" id="micBtn" class="primary" disabled><svg class="icon i-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-3 0h6"/></svg><svg class="icon i-stop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg> <span>Start microphone</span></button>
+          <button type="button" id="openFile" disabled><svg class="icon i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v13M7 8l5-5 5 5"/></svg> Choose file</button>
+          <input type="file" id="fileInput" accept="audio/*,.wav,.mp3,.m4a,.ogg,.webm,.flac" hidden>
+          <button type="button" id="sampleBtn" disabled><svg class="icon i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 5 11 7-11 7z" fill="currentColor"/></svg> Try sample</button>
+          <span class="secure"><svg class="icon i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5zM8.5 11.5l2.5 2.6 5-5.2"/></svg> Audio stays on this device</span>
+        </div>
+        <div class="status-line" id="statusLine" role="status"><span id="statusText"></span></div>
       </div>
       <div id="studioPanel"></div>
     </div>
@@ -187,35 +225,38 @@
   <section class="speech" id="speech-to-speech" aria-labelledby="speechToSpeechTitle">
     <div class="wrap">
       <div class="sd"></div>
+      <p id="demoModel" class="fine"></p>
     </div>
   </section>
 
   <section id="use">
     <div class="wrap use">
       <div>
-        <h2>Use it in your own project</h2>
-        <p class="lead">STT works in web pages, Node.js and Rust. It’s open source under the <a href="https://github.com/f2i-com/stt/blob/main/LICENSE">Apache License 2.0</a>, so you can build it into free or paid products.</p>
-        <div class="scroll" tabindex="0" role="region" aria-label="Builds compared"><table>
-          <thead><tr><th scope="col">Build</th><th scope="col">File</th><th scope="col">Download</th><th scope="col">Words wrong</th></tr></thead>
-          <tbody>
-            <tr><th scope="row">Standard</th><td>12 MB</td><td>11.4 MB</td><td>3.29%</td></tr>
-            <tr><th scope="row">Small</th><td>10.5 MB</td><td>9.9 MB</td><td>3.30%</td></tr>
-          </tbody>
-        </table></div>
-        <p class="fine">Download sizes are with Brotli compression. Accuracy is from LibriSpeech test-clean, 2,620 clips of people reading aloud. Everyday speech and other microphones will differ.</p>
-        <p class="links"><a href="https://github.com/f2i-com/stt/releases">Download STT</a> <a href="https://github.com/f2i-com/stt#readme">Read the guide</a> <a href="./?model=small#studio">Try the small build</a></p>
+        <h2>Build with STT</h2>
+        <p class="lead">Choose a single WebAssembly file for your project. Both models support live dictation, word timings and voice commands. The code is open source under <a href="./LICENSE.txt">Apache 2.0</a>.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Models compared">
+          <table>
+            <thead><tr><th scope="col">Model</th><th scope="col">File</th><th scope="col">Brotli</th><th scope="col">Word error</th></tr></thead>
+            <tbody>
+              <tr><th scope="row"><a href="../pkg/stt-nano.wasm" download><svg class="icon i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v13M7 11l5 5 5-5"/></svg> Nano</a></th><td>9.92 MB</td><td>9.48 MB</td><td>11.54%</td></tr>
+              <tr><th scope="row"><a href="../pkg/stt-large.wasm" download><svg class="icon i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v13M7 11l5 5 5-5"/></svg> Large</a></th><td>19.23 MB</td><td>18.51 MB</td><td>10.85%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="fine">Lower word error is better. We tested 19,808 words from ten Australian customer service role-plays, including fillers. Your results will vary by voice and recording. <a href="https://github.com/f2i-com/stt/blob/main/docs/playground.md">How we tested</a></p>
+        <p class="links"><a href="../pkg/stt.js" download>Download SDK <svg class="icon i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4M12 3v13M7 11l5 5 5-5"/></svg></a><a href="https://github.com/f2i-com/stt#readme">Read the guide <svg class="icon i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></a></p>
       </div>
-      <pre tabindex="0" role="region" aria-label="Example code"><code>import init, { STT } from './stt.js';
+      <pre tabindex="0" role="region" aria-label="Example code"><code><span>import</span> init, { STT } <span>from</span> <b>'./stt.js'</b>;
 
-await init();
-const stt = new STT();
+<span>await</span> init(<b>'./stt-large.wasm'</b>);
+<span>const</span> stt = <span>new</span> STT();
 
-// Write down a recording
-const result = await stt.transcribeFile(file);
+<i>// Transcribe a recording</i>
+<span>const</span> result = <span>await</span> stt.transcribeFile(file);
 console.log(result.text, result.words);
 
-// Or listen to the microphone
-const mic = await stt.listen({
+<i>// Or listen to the microphone</i>
+<span>const</span> mic = <span>await</span> stt.listen({
   onPhrase: (phrase) =&gt; console.log(phrase.text),
 });</code></pre>
     </div>
@@ -225,8 +266,11 @@ const mic = await stt.listen({
     <div class="wrap">
       <h2>Good to know</h2>
       <dl>
+        <div><dt>Which model should I use?</dt><dd>Start with Large for conversations. Nano is about half the size and suits slower connections. Switching keeps the transcript. Clear it to start a new comparison.</dd></div>
+        <div><dt>Can I improve word recognition?</dt><dd>Open Settings and add a few word hints for names or terms you expect. Check accuracy compares the transcript with your own reference, entirely on your device.</dd></div>
+        <div><dt>Can I still use the original models?</dt><dd>Yes. The <a href="?model=standard#studio">Standard</a> and <a href="?model=small#studio">Small</a> builds are available with optional WebGPU acceleration for WAV files.</dd></div>
         <div><dt>Where does my audio go?</dt><dd>Nowhere. This page downloads the speech model, then your own device does the listening. Commands you teach are saved in this browser until you forget them.</dd></div>
-        <div><dt>Which languages does it understand?</dt><dd>English only.</dd></div>
+        <div><dt>Which languages does it understand?</dt><dd>English, across a range of accents. The models have extra training on Australian speech.</dd></div>
         <div><dt>Does it add punctuation?</dt><dd>No. You get lower-case words, each with its time and how sure the model is.</dd></div>
         <div><dt>Will it work in a noisy room?</dt><dd>It turns down steady noise, such as a fan. Expect more mistakes than in a quiet room.</dd></div>
         <div><dt>What if two people talk at once?</dt><dd>Turn on the voice filter to follow the main speaker. It can pick the wrong person.</dd></div>
@@ -238,8 +282,8 @@ const mic = await stt.listen({
 
 <footer>
   <div class="wrap">
-    <p>The speech model is a compressed conversion of NVIDIA’s <a href="https://huggingface.co/nvidia/stt_en_conformer_ctc_small">stt_en_conformer_ctc_small</a>, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The word list is filtered from <a href="https://github.com/david47k/top-english-wordlists">david47k’s English word lists</a>, based on Google Books Ngrams, under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. The <a href="https://github.com/f2i-com/stt/blob/v1.3.0/models/README.md">full model credits</a> list every change.</p>
-    <p>The sample recording is from LibriSpeech, © Vassil Panayotov, under CC BY 4.0. The typeface is Atkinson Hyperlegible, under the <a href="./fonts/LICENSE-next.txt">SIL Open Font License</a>. The voices and characters come from <a href="https://github.com/f2i-com/tts">TTS</a> and <a href="https://bot.computer/">bot.computer</a>, under the Apache License 2.0. <a href="./NOTICE.txt">All credits</a></p>
+    <p>The speech models are adapted, compressed versions of NVIDIA’s <a href="https://huggingface.co/nvidia/stt_en_conformer_ctc_small">stt_en_conformer_ctc_small</a>, used under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>. The word list is filtered from <a href="https://github.com/david47k/top-english-wordlists">david47k’s English word lists</a>, based on Google Books Ngrams, under <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>. See the <a href="https://github.com/f2i-com/stt/blob/main/models/README.md">model credits</a> for training sources and changes.</p>
+    <p>The sample recording at the top is from LibriSpeech, © Vassil Panayotov. The Australian sample is from MInDS-14 by Gerz et al., PolyAI. Both are under CC BY 4.0. The typeface is Atkinson Hyperlegible, under the <a href="./fonts/LICENSE-next.txt">SIL Open Font License</a>. The voices and characters come from <a href="https://github.com/f2i-com/tts">TTS</a> and <a href="https://bot.computer/">bot.computer</a>, under the Apache License 2.0. <a href="./NOTICE.txt">All credits</a></p>
     <p class="last"><span>Created by <a href="https://f2i.com/">f2i.com</a>. © 2026 Website Live Pty Ltd</span> <a href="https://github.com/f2i-com/stt">github.com/f2i-com/stt</a></p>
   </div>
 </footer>

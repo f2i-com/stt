@@ -252,8 +252,13 @@ impl SpeakerProfile {
         // and taper the adjustment below 1.5 seconds of active speech.
         let n = self.active.min(other.active) as f32;
         let expected = 0.08 + 0.5 * (n / (n + 200.)).sqrt();
-        let adjustment = (1.5 * (shape - expected)).clamp(-0.1, 0.2);
-        print + 2. * score + adjustment * (n / 150.).min(1.) >= 1.43
+        // A brief reply may cover too few phonemes to make weak
+        // correlations reliable evidence against the enrolled speaker.
+        // Start using negative evidence after one second of active
+        // speech, increasing its weight up to four seconds.
+        let penalty = 0.2 * ((n - 100.) / 300.).clamp(0., 1.);
+        let adjustment = (1.5 * (shape - expected)).min(0.2) * (n / 150.).min(1.);
+        print + 2. * score + adjustment.max(-penalty) >= 1.43
     }
 
     /// Similarity in 0..=1. This is a decision score, not a probability.
@@ -377,10 +382,8 @@ mod tests {
     }
 
     #[cfg(feature = "speaker-separation")]
-    #[test]
-    fn unrelated_cepstral_variation_can_veto_a_borderline_print() {
-        let samples = speech().repeat(3);
-        let mut profile = SpeakerProfile::enroll(&samples).unwrap();
+    fn uncorrelated_profile(samples: &[f32]) -> SpeakerProfile {
+        let mut profile = SpeakerProfile::enroll(samples).unwrap();
         assert!(profile.active >= 300);
         for i in 0..DIM {
             for j in 0..DIM {
@@ -389,10 +392,37 @@ mod tests {
                 }
             }
         }
+        profile
+    }
+
+    #[cfg(feature = "speaker-separation")]
+    #[test]
+    fn unrelated_cepstral_variation_can_veto_a_borderline_print() {
+        let samples = speech().repeat(3);
+        let profile = uncorrelated_profile(&samples);
         let borderline = 1.47 - 2. * profile.score(&samples);
         assert!((-1.0..=1.).contains(&borderline));
         assert!(!profile.matches_solo(&samples, borderline));
         assert!(profile.matches_solo(&samples, borderline + 0.2));
+    }
+
+    #[cfg(feature = "speaker-separation")]
+    #[test]
+    fn a_short_reply_needs_less_evidence_from_cepstral_correlations() {
+        let samples = speech().repeat(5);
+        let profile = uncorrelated_profile(&samples);
+        let short = &samples[..RATE];
+        let print = 1.45 - 2. * profile.score(short);
+        assert!((-1.0..=1.).contains(&print));
+        assert!(profile.matches_solo(short, print));
+        assert!(!profile.matches_solo(short, print - 0.1));
+
+        // With sustained speech the disagreement can outweigh a slight
+        // match, while a clear match is still accepted.
+        let print = 1.55 - 2. * profile.score(&samples);
+        assert!((-1.0..=1.).contains(&print));
+        assert!(!profile.matches_solo(&samples, print));
+        assert!(profile.matches_solo(&samples, print + 0.1));
     }
 
     #[test]

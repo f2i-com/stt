@@ -1,50 +1,67 @@
-// Connects the speech-to-speech demo, the menu and the "On this device" panel to this page.
-// The demo is a pinned copy from f2i-com/tts. See "Speech-to-speech demo" in the README.
+// The speech-to-speech demo is vendored from TTS. Its first use shares
+// the playground's selected WebAssembly module without a second download.
 import { mount } from "./speech-demo/demo.js";
 import { devicePanel } from "./speech-demo/panel.js";
 import { Measurements } from "./speech-demo/measure.js";
 import { setUpNav } from "./speech-demo/nav.js";
 import { readAssets } from "./speech-demo/assets.js";
+import { firstModel, models } from "./models.js";
 
-// Written by npm run build:site, which also downloads the voices.
-const assets = readAssets(new URL("../target/studio/speech-assets.json", import.meta.url));
+const manifests = new Map();
+function assets(key) {
+  if (!manifests.has(key)) {
+    const suffix = key === "standard" ? "" : "-" + key;
+    manifests.set(key, readAssets(new URL("../target/studio/speech-assets" + suffix + ".json", import.meta.url)));
+  }
+  return manifests.get(key);
+}
 
-// The studio's engine is compiled once, and the demo's worker gets the compiled copy.
-let module = null;
+let selected = firstModel;
+let compiled;
+let measure;
 let settle;
-const settled = new Promise((done) => { settle = done; });
+const ready = new Promise(resolve => { settle = resolve; });
 const stops = new Set();
 
+// Preserve a session already in progress, including the user's edits and voice.
+let speechModel;
 const demo = mount(document.querySelector("#speech-to-speech .sd"), {
-  sizes: () => assets.sizes("demo"),
-  onSound: () => stops.forEach((stop) => stop()),
+  sizes: () => assets(speechModel ?? selected).sizes("demo"),
+  onSound: () => stops.forEach(stop => stop()),
   engines: {
     async stt() {
-      // Wait for the studio's own download instead of starting a second one beside it.
-      await settled;
-      return assets.engine("stt", { wasm: module });
+      await ready;
+      speechModel ??= selected;
+      document.getElementById("demoModel").textContent =
+        "Speech-to-speech is using " + models[speechModel].name + " for this session.";
+      return assets(speechModel).engine("stt", { wasm: speechModel === selected ? compiled : undefined });
     },
-    tts: () => assets.engine("tts"),
+    tts: () => assets(selected).engine("tts"),
   },
 });
 setUpNav();
 
-const measure = new Measurements();
-document.getElementById("studioPanel").append(devicePanel({
-  measure, engines: ["stt"], sizes: () => assets.sizes("studio"),
-  scope: "The live microphone uses a second copy of the engine in the background. Its memory isn’t included here.",
-}));
-
 globalThis.sttSite = {
-  /** Other parts of the page say how to stop their own sound and microphone. */
-  onQuiet: (stop) => stops.add(stop),
-  /** The studio or the recording at the top is about to use the speakers or the microphone. */
-  playing: () => demo.quiet(),
-  ran: (run) => measure.ran("stt", run),
+  onQuiet: stop => stops.add(stop),
+  playing: () => {
+    demo.quiet();
+    for (const stop of stops) stop();
+  },
+  ran: run => measure?.ran("stt", run),
   failed: () => settle(),
-  loaded({ module: compiled, file, totalMs, memory }) {
-    module = compiled;
-    const fetched = performance.getEntriesByType("resource").find((r) => r.name.split("?")[0].endsWith(`/${file}`));
+  loaded({ key, module, file, totalMs, memory }) {
+    selected = key;
+    compiled = module;
+    const panel = document.getElementById("studioPanel");
+    const wasOpen = panel.firstElementChild?.open;
+    measure = new Measurements();
+    const details = devicePanel({
+      measure, engines: ["stt"], sizes: () => assets(key).sizes("studio"),
+      scope: models[key].name + " model. The microphone worker uses additional memory.",
+    });
+    panel.replaceChildren(details);
+    details.open = Boolean(wasOpen);
+    const fetched = performance.getEntriesByType("resource").findLast(r => r.name.split("?")[0].endsWith("/" + file));
     const downloadMs = fetched ? Math.min(totalMs, fetched.duration) : null;
     measure.loaded("stt", { downloadMs, startMs: totalMs - (downloadMs ?? 0), backend: "cpu", memory });
     settle();

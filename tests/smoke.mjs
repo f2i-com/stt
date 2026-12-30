@@ -10,10 +10,15 @@ import { checkWorklet } from "./worklet.mjs";
 import { checkBrotli } from "./brotli.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const small = process.argv.includes("--small");
-const wasmPath = path.join(root, "pkg", small ? "stt-small.wasm" : "stt.wasm");
+const edition = ["large", "nano"].find(id => process.argv.includes("--" + id));
+const au = !!edition;
+const small = au || process.argv.includes("--small");
+const wasmPath = path.join(root, "pkg", edition ? `stt-${edition}.wasm` : small ? "stt-small.wasm" : "stt.wasm");
 const wasmBytes = fs.readFileSync(wasmPath);
-if (small) assert.ok(wasmBytes.length < 10 * 1024 * 1024, "small module must fit under 10 MiB");
+const paired = edition === "large";
+if (paired) assert.ok(wasmBytes.length < 20_000_000, `${edition} module must fit under 20 MB`);
+else if (au) assert.ok(wasmBytes.length < 10_000_000, "AU module must fit under 10 MB");
+else if (small) assert.ok(wasmBytes.length < 10 * 1024 * 1024, "small module must fit under 10 MiB");
 const henryWav = fs.readFileSync(path.join(root, "tests", "data", "henry.wav"));
 const SENTENCE = "and henry might return to england at any moment";
 
@@ -22,6 +27,17 @@ const { module: rawMod, instance: rawInst } =
   await checkBrotli(wasmBytes, fs.readFileSync(wasmPath + ".br"));
 assert.equal(WebAssembly.Module.imports(rawMod).length, 0, "stt.wasm has zero external imports");
 const w = rawInst.exports;
+if (au) {
+  // wasm-opt may split data sections at zeroes. Check the assembled memory.
+  const memory = Buffer.from(w.memory.buffer);
+  const expected = paired
+    ? ["conformer_au_mates.bin", "everyday_forward.bin", "everyday_reverse.bin"]
+    : ["conformer_au.bin", "au_context.bin", "speech_prior.bin"];
+  for (const name of expected) {
+    const weights = fs.readFileSync(path.join(root, "models", name));
+    assert.ok(weights.length && memory.includes(weights), `Expected embedded ${edition} model ${name}`);
+  }
+}
 const internalGlue = new TextDecoder().decode(
   new Uint8Array(w.memory.buffer, w.stt_glue_ptr(), w.stt_glue_len())
 );
@@ -68,7 +84,40 @@ initSync(wasmBytes);
 assert.deepEqual(STT.modes(), ["dictation", "commands", "both"]);
 assert.equal(STT.modelSampleRate(), 16000);
 
+// Dictation can wait for a quiet continuation. Command-only detection keeps
+// its original thresholds, and explicit overrides survive mode changes.
+const modes = new STT();
+for (const [mode, releaseDb, softHangMs] of [["dictation", 6, 300], ["commands", 8, 150], ["both", 6, 300]]) {
+  modes.configure({ mode });
+  assert.equal(modes.settings.releaseDb, releaseDb);
+  assert.equal(modes.settings.softHangMs, softHangMs);
+}
+modes.configure({ releaseDb: 10, softHangMs: 200 });
+modes.configure({ mode: "commands" });
+assert.equal(modes.settings.releaseDb, 10);
+assert.equal(modes.settings.softHangMs, 200);
+modes.free();
+
 const clip = decodeWav(henryWav);
+if (au) {
+  const engine = new STT();
+  for (const [file, text] of [
+    ["report.wav", "you'll find the results at the tail end of that report"],
+    ["address.wav", "hi how would i go about changing my um address"],
+  ]) {
+    const audio = fs.readFileSync(path.join(root, "tests", "data", file));
+    assert.equal(engine.transcribeText(audio), text);
+    const pcm = decodeWav(audio).samples;
+    for (const chunk of [128, 1024]) {
+      engine.reset();
+      const events = [];
+      for (let i = 0; i < pcm.length; i += chunk) events.push(...engine.push(pcm.subarray(i, i + chunk)));
+      events.push(...engine.flush());
+      assert.deepEqual(events.map(e => e.text), [text]);
+    }
+  }
+  engine.free();
+}
 assert.equal(clip.sampleRate, 16000);
 assert.ok(clip.samples instanceof Float32Array && clip.samples.length > 48000);
 assert.equal(String.fromCharCode(...encodeWav(clip.samples.subarray(0, 64), 16000).slice(0, 4)), "RIFF");
@@ -81,6 +130,14 @@ const tookSec = (performance.now() - began) / 1000;
 const rtf = clip.duration / tookSec;
 assert.equal(fromPcm.text, SENTENCE);
 assert.ok(rtf > 2, `expected >2x real time in WASM, got ${rtf.toFixed(1)}x`);
+
+// After real speech, digital silence from 0.2 to 3 seconds must stay empty.
+for (let i = 0; i < 100; i++) {
+  const n = 3200 + Math.round(i * (48000 - 3200) / 99);
+  const silence = stt.transcribe(new Float32Array(n), 16000);
+  assert.equal(silence.text, "", `Unexpected text on ${n} silent samples`);
+  assert.deepEqual(silence.words, [], `Unexpected words on ${n} silent samples`);
+}
 
 // A muted microphone before and after a short word should not move its timestamps.
 const paddedWord = new Float32Array(4 * 16000 + 4800);

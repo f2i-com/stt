@@ -4,8 +4,17 @@
 // and inline Web Worker + AudioWorklet microphone pipeline with zero external dependencies.
 // Default speech weights adapted from NVIDIA's stt_en_conformer_ctc_small,
 // https://huggingface.co/nvidia/stt_en_conformer_ctc_small, CC BY 4.0
-// https://creativecommons.org/licenses/by/4.0/ (103-level and int8 quantization,
+// https://creativecommons.org/licenses/by/4.0/ (mixed-precision quantization,
 // folded batch normalization and transposed convolutions).
+// Australian build fine-tuned with GLOBE (Wang, Song & Jha,
+// https://huggingface.co/datasets/MushanW/GLOBE), Mini LibriSpeech, AMI
+// (https://groups.inf.ed.ac.uk/ami/corpus/), MInDS-14 (Gerz et al.,
+// https://huggingface.co/datasets/PolyAI/minds14) and synthetic speech from
+// https://huggingface.co/DataCraftsmanAustralia/piper-en_AU-librivox-medium
+// (Data Craftsman Australia, based on Jenny by Dioco), CC BY 4.0.
+// Further AU adaptation used Gridspace-Stanford HarperValleyBank (Wu et al.,
+// https://github.com/cricketclub/gridspace-stanford-harper-valley, CC BY 4.0)
+// and LibriVox (https://huggingface.co/datasets/ablmontazer/australian-english-speech, CC0).
 // English context scores pruned and quantized from the public-domain
 // LibriSpeech language model by Vassil Panayotov et al., https://www.openslr.org/11/
 // STT speaker models trained on mixtures from Pete Warden's Speech Commands
